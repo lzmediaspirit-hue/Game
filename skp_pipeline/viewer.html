@@ -345,14 +345,39 @@ function clearance(x, z) {
   return grid.dist[j * grid.nx + i] * CELL;
 }
 const free = (x, z) => clearance(x, z) > RADIUS;
-function bestSpot() {  // the open point deepest inside the room, away from everything
-  let best = null, bd = -1;
-  const inset = 0.3;
-  for (let j = 0; j < grid.nz; j++) for (let i = 0; i < grid.nx; i++) {
+// How enclosed a cell is: of 16 directions, how many reach a wall before leaving the plan.
+// Inside a room most do; in a gap behind or beside the walls few do.
+function enclosure(i, j) {
+  let hits = 0;
+  for (let a = 0; a < 16; a++) {
+    const dx = Math.cos(a / 16 * Math.PI * 2), dz = Math.sin(a / 16 * Math.PI * 2);
+    for (let r = 1; ; r++) {
+      const x = Math.round(i + dx * r), z = Math.round(j + dz * r);
+      if (x < 0 || z < 0 || x >= grid.nx || z >= grid.nz) break;
+      if (grid.occ[z * grid.nx + x] === 2) { hits++; break; }
+    }
+  }
+  return hits / 16;
+}
+function bestSpot() {  // a roomy point well inside the room: clearance weighted by how enclosed it is
+  let best = null, bs = -1;
+  const inset = 0.3, step = Math.max(1, Math.round(Math.sqrt(grid.nx * grid.nz / 40000)));
+  for (let j = 0; j < grid.nz; j += step) for (let i = 0; i < grid.nx; i += step) {
     const x = grid.x0 + (i + 0.5) * CELL, z = grid.z0 + (j + 0.5) * CELL;
     if (x < roomBox.min.x + inset || x > roomBox.max.x - inset || z < roomBox.min.z + inset || z > roomBox.max.z - inset) continue;
     const d = grid.dist[j * grid.nx + i];
-    if (d > bd) { bd = d; best = [x, z]; }
+    if (d < RADIUS * 1.5 || d <= bs) continue;    // d bounds the score: skip cells that cannot win
+    const e = enclosure(i, j);
+    if (e < 0.4) continue;                        // behind or beside the walls, not in the room
+    const score = d * e * e;
+    if (score > bs) { bs = score; best = [x, z]; }
+  }
+  if (!best) {                                     // no walls to judge by: just the most open point
+    let bd = -1;
+    for (let j = 0; j < grid.nz; j++) for (let i = 0; i < grid.nx; i++) {
+      const d = grid.dist[j * grid.nx + i];
+      if (d > bd) { bd = d; best = [grid.x0 + (i + 0.5) * CELL, grid.z0 + (j + 0.5) * CELL]; }
+    }
   }
   return best;
 }
@@ -583,7 +608,21 @@ function startWalk() {
   // face the side of the room with the most furniture
   let sx = 0, sz = 0, n = 0;
   for (let j = 0; j < grid.nz; j++) for (let i = 0; i < grid.nx; i++) if (grid.occ[j * grid.nx + i] === 1) { sx += grid.x0 + i * CELL; sz += grid.z0 + j * CELL; n++; }
-  if (n) lookAtPoint(sx / n, sz / n); else { yaw = 0; pitch = 0; }
+  if (n) {
+    // step back from the furniture, like a photographer, while there is free floor inside the room,
+    // so the first view takes in more of the room than the nearest cabinet
+    const cx = sx / n, cz = sz / n, size = Math.max(roomBox.max.x - roomBox.min.x, roomBox.max.z - roomBox.min.z);
+    let dx = pos.x - cx, dz = pos.z - cz;
+    const len = Math.hypot(dx, dz) || 1; dx /= len; dz /= len;
+    const want = size * 0.45;
+    for (let k = 0; Math.hypot(pos.x - cx, pos.z - cz) < want && k < 200; k++) {
+      const x = pos.x + dx * CELL, z = pos.z + dz * CELL;
+      const i = Math.floor((x - grid.x0) / CELL), j = Math.floor((z - grid.z0) / CELL);
+      if (!roomBox.containsPoint(new THREE.Vector3(x, roomBox.min.y + 0.1, z)) || grid.dist[j * grid.nx + i] < RADIUS * 2 || enclosure(i, j) < 0.4) break;
+      pos.x = x; pos.z = z;
+    }
+    lookAtPoint(cx, cz);
+  } else { yaw = 0; pitch = 0; }
   camera.fov = 65;
 }
 function setHelp() {
