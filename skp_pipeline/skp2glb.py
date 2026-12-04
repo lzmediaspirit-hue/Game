@@ -11,6 +11,7 @@ The look (material finishes, lighting) comes from look.json unless --look or
 import argparse
 import base64
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -20,6 +21,16 @@ from to_gltf import to_glb  # noqa: E402
 from look import load_look  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def inline_module(name):
+    """look.js as inline code for the single-file page. Pages with a strict
+    content security policy (hosted artifacts, many intranets) refuse to
+    import a module from a data: or blob: URL, but always run inline code."""
+    src = open(os.path.join(HERE, name), encoding='utf-8').read()
+    names = re.findall(r'^export\s+(?:const|function)\s+(\w+)', src, re.M)
+    body = re.sub(r'^export\s+', '', src, flags=re.M)
+    return 'LOOK = (() => {\n%s\nreturn {%s};\n})();' % (body, ', '.join(names))
 
 
 def main():
@@ -50,9 +61,7 @@ def main():
     if a.html:
         tpl = open(os.path.join(HERE, 'viewer.html'), encoding='utf-8').read()
         title = os.path.splitext(os.path.basename(a.skp))[0]
-        look_js = open(os.path.join(HERE, 'look.js'), 'rb').read()
-        tpl = tpl.replace("import('./look.js')",
-                          "import('data:text/javascript;base64,%s')" % base64.b64encode(look_js).decode())
+        tpl = tpl.replace("LOOK = await import('./look.js');", inline_module('look.js'))
         page = tpl.replace('/*GLB_BASE64*/""', '"%s"' % base64.b64encode(glb).decode()) \
                   .replace('<title>SketchUp viewer</title>', '<title>%s</title>' % title)
         with open(a.html, 'w', encoding='utf-8') as f:

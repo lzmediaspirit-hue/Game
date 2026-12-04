@@ -114,7 +114,7 @@ const prog = t => { $('prog').textContent = t; };
 let THREE, GLTFLoader, OrbitControls, RoomEnvironment, LOOK;
 try {
   THREE = await import('three');
-  LOOK = await import('./look.js');   // skp2glb.py --html inlines this module
+  LOOK = await import('./look.js');   // skp2glb.py --html replaces this line with look.js inlined as plain code
   ({GLTFLoader} = await import('three/addons/loaders/GLTFLoader.js'));
   ({OrbitControls} = await import('three/addons/controls/OrbitControls.js'));
   ({RoomEnvironment} = await import('three/addons/environments/RoomEnvironment.js'));
