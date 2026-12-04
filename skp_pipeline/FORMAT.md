@@ -72,8 +72,14 @@ Every drawable entity starts with a common header, `0x7d0`:
 0x7d3         flags: bit 0 hidden, bit 3 soft, bit 4 smooth (6 is a plain edge)
 ```
 
-**Transform (`0x1966`):** 13 float64 values: the x, y and z axis vectors (3 values each, scale included), the origin (3 values), then w. A loop's points are the start vertex of each edge use, or the end vertex when the use is reversed.
+**Transform (`0x1966`):** 13 float64 values. The first 9 are the 3×3 rotation and scale matrix R, stored row by row, so world = R · local. Then come the translation (3 values) and w (1.0 here). Reading the 9 values as axis vectors (column by column) looks right for identity and 180° rotations, but it is wrong: it turns every other rotation backwards. The stored bounding boxes confirm the row order (see `verify.py`).
+
+**Face loops:** a loop's points are the start vertex of each edge use, or the end vertex when the use is reversed.
 
 **Textures:** faces carry no UVs for textures that haven't been positioned. SketchUp projects them from the face plane. The x axis is Y×n when |nx| and |ny| are below 1/64, otherwise Z×n, and the y axis is n×x. The result is divided by the texture's `xScale`/`yScale` (inches) from `material.xml`.
+
+**Stored bounding boxes (`0x13a0`):** min and max xyz. SketchUp computes each one from the definition's own vertices and edges, plus each child's stored box, corners transformed. That makes them a full check on parsing and transforms.
+
+**Attribute dictionaries (`0x5dc/0x5dd`):** `0x36b1/0x36b2/0x36b3`, holding the dictionary name `0x36b4` and its entries `0x36b5`. The entries are pairs: key `0x36b6`, then value `0x38a4`, which holds a string `0x38ad`, a double `0x38a9`, a bool `0x38aa` or an int `0x38a7`. Dynamic Components keep `lenx`, `leny`, `lenz` and `material` here.
 
 **Transparency:** opacity = `1 - trans` when `useTrans="1"`.

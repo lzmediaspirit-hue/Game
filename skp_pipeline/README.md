@@ -29,9 +29,33 @@ python3 skp2glb.py model.skp --html model.html     # plus a single-file viewer p
 - **Scenes:** each scene's hidden tags and camera direction.
 - **Units:** SketchUp's inches with Z up become metres with Y up.
 
+## Checking a conversion
+
+```bash
+python3 verify.py model.skp
+```
+
+This compares the parsed model with the data SketchUp stores in the file:
+- every component's bounding box, which catches wrong transforms, vertices or references;
+- face loop winding against the stored normals;
+- the glTF node tree, where every placement must have its own node.
+
+On the sample file all 1,430 bounding boxes match.
+
 ## The viewer
 
-- Orbit, pan and zoom, with 3D, Front, Top and Side views and Fit.
+**Walk inside (default).** You start standing in the room at 1.6 m eye height, with a floor, a ceiling with downlights, and shadows.
+- Drag to look around.
+- W A S D or the arrow keys walk, and Shift walks faster. Phones get an on-screen joystick.
+- Click or tap the floor to walk there.
+- Walls and cabinets block you, using a floor plan built from the model.
+- A plan view in the corner shows where you stand and which way you face. Click it to go there.
+- Scroll to widen or narrow your view.
+- Door-swing marks and edge lines are hidden in this mode so the room looks finished.
+
+**Overview.**
+
+- Orbit around the whole room, pan and zoom, with 3D, Front, Top and Side views and Fit.
 - Edges on/off and an X-ray mode.
 - Buttons for the scenes saved in the file. These frame the model from each scene's viewing direction, because saved cameras can be stale after a design moves.
 - Tag toggles, grouped into cabinet parts, walls and other tags.
