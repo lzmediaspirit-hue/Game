@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SketchUp viewer</title>
+<style>
+/* VOICE: a cabinet maker's workshop screen, calm and exact.
+   IDEA: the model sits on a drafting table; the side rail is a cut list of tags.
+   PICTURE: the 3D model itself, full bleed.
+   COLOUR and TYPE: birch-ply ground, graphite ink, one signal orange; Inter Tight + Inter.
+   LAYOUT: canvas fills the screen, rail on the right (bottom sheet under 700px). */
+@import url('https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600&family=Inter:wght@400;500&display=swap');
+:root{color-scheme:light dark;--bg:light-dark(#ece6dc,#1a1c1e);--panel:light-dark(#faf7f2,#23262a);--ink:light-dark(#1e1f21,#eceae6);--mute:light-dark(#6c6a66,#9a9893);--line:light-dark(#d9d2c6,#363a3f);--acc:#e2571e}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;overflow:hidden;display:grid;grid-template-columns:minmax(0,1fr) 300px}
+#stage{position:relative;overflow:hidden}
+#stage canvas{display:block;width:100%;height:100%;touch-action:none}
+#rail{background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden}
+#rail header{padding:18px 18px 12px;border-bottom:1px solid var(--line)}
+h1{font:600 22px/1.1 'Inter Tight',Inter,sans-serif;margin:0 0 4px;overflow-wrap:anywhere}
+.meta{color:var(--mute);font-size:13px}
+.tools[hidden]{display:none}#scenes{gap:6px}#scenes span{width:100%;font:600 13px 'Inter Tight',sans-serif;color:var(--mute)}#scenes button{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tools{display:flex;flex-wrap:wrap;gap:6px;padding:12px 18px;border-bottom:1px solid var(--line)}
+button{font:500 13px Inter,sans-serif;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:6px;min-height:36px;padding:0 11px;cursor:pointer}
+button:hover{border-color:var(--ink)}button[aria-pressed=true]{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+#tags{overflow:auto;padding:6px 10px 16px;flex:1}
+.grp{font:600 13px 'Inter Tight',sans-serif;color:var(--mute);margin:12px 8px 4px;display:flex;justify-content:space-between;align-items:center}
+.grp button{min-height:28px;font-size:12px;padding:0 8px}
+label.tag{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:6px;cursor:pointer;font-size:14px}
+label.tag:hover{background:color-mix(in srgb,var(--ink) 6%,transparent)}
+label.tag input{width:16px;height:16px;accent-color:var(--acc);flex:none}
+label.tag span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+label.tag small{color:var(--mute);font-size:12px}
+#pick{position:absolute;left:14px;bottom:14px;max-width:min(360px,calc(100% - 28px));background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--acc);border-radius:6px;padding:10px 12px;font-size:13px;display:none}
+#pick b{display:block;font:600 15px 'Inter Tight',sans-serif}
+#status{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:var(--mute);pointer-events:none}
+#status b{display:block;color:var(--ink);font:600 20px 'Inter Tight',sans-serif;margin-bottom:6px}
+#drop{position:absolute;inset:10px;border:2px dashed var(--acc);border-radius:10px;display:none;place-items:center;font:600 18px 'Inter Tight',sans-serif;background:color-mix(in srgb,var(--bg) 80%,transparent)}
+.hint{color:var(--mute);font-size:12px;padding:10px 18px;border-top:1px solid var(--line)}
+@media(max-width:700px){body{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) 42vh}#rail{border-left:0;border-top:1px solid var(--line)}#rail header{padding:12px 14px 8px}.tools{padding:8px 14px}}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="status"><div><b>Opening the model…</b><span id="prog">Loading the 3D engine</span></div></div>
+  <div id="pick"></div>
+  <div id="drop">Drop a .glb file to open it</div>
+</div>
+<aside id="rail">
+  <header><h1 id="title">SketchUp model</h1><div class="meta" id="meta">—</div></header>
+  <div class="tools">
+    <button id="vIso" title="Isometric view">3D</button>
+    <button id="vFront">Front</button>
+    <button id="vTop">Top</button>
+    <button id="vSide">Side</button>
+    <button id="tEdges" aria-pressed="true">Edges</button>
+    <button id="tXray" aria-pressed="false">X-ray</button>
+    <button id="tFit">Fit</button>
+  </div>
+  <div class="tools" id="scenes" hidden></div>
+  <div id="tags"></div>
+  <div class="hint">Drag to orbit, right-drag to pan, scroll to zoom. Click a part to name it. Drop another .glb anywhere to open it.</div>
+</aside>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="module">
+{
+const EMBEDDED = /*GLB_BASE64*/"";
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const prog = t => { $('prog').textContent = t; };
+let THREE, GLTFLoader, OrbitControls;
+try {
+  THREE = await import('three');
+  ({GLTFLoader} = await import('three/addons/loaders/GLTFLoader.js'));
+  ({OrbitControls} = await import('three/addons/controls/OrbitControls.js'));
+} catch (e) { prog('Could not load the 3D engine: ' + e.message); throw e; }
+
+const stage = $('stage');
+const renderer = new THREE.WebGLRenderer({antialias: true, alpha: true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+stage.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 2000);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8070, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(3, 6, 4); scene.add(sun);
+const fill = new THREE.DirectionalLight(0xffffff, 0.5); fill.position.set(-4, 2, -3); scene.add(fill);
+let model = null, box = new THREE.Box3(), xray = false, edgesOn = true, picked = null;
+const hiddenTags = new Set();
+
+const resize = () => {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  renderer.setSize(w, h, false); camera.aspect = w / Math.max(h, 1); camera.updateProjectionMatrix();
+};
+const ro = new ResizeObserver(resize); ro.observe(stage);
+
+function view(dir) {
+  if (box.isEmpty()) return;
+  const c = box.getCenter(new THREE.Vector3()), r = box.getSize(new THREE.Vector3()).length() / 2;
+  const d = r / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 0.9;
+  dir = dir.clone().normalize();
+  if (Math.hypot(dir.x, dir.z) < 1e-3) dir.set(0, Math.sign(dir.y) || 1, 0.002).normalize();
+  camera.position.copy(c).addScaledVector(dir, d);
+  camera.near = d / 500; camera.far = d * 20; camera.updateProjectionMatrix();
+  controls.target.copy(c); controls.update();
+}
+const ISO = new THREE.Vector3(1, 0.8, 1.2);
+$('vIso').onclick = () => view(ISO);
+$('vFront').onclick = () => view(new THREE.Vector3(0, 0.0001, 1));
+$('vTop').onclick = () => view(new THREE.Vector3(0, 1, 0.0001));
+$('vSide').onclick = () => view(new THREE.Vector3(1, 0.0001, 0));
+$('tFit').onclick = () => { computeBox(); view(camera.position.clone().sub(controls.target)); };
+$('tEdges').onclick = e => { edgesOn = !edgesOn; e.currentTarget.setAttribute('aria-pressed', edgesOn); applyVis(); };
+$('tXray').onclick = e => {
+  xray = !xray; e.currentTarget.setAttribute('aria-pressed', xray);
+  model?.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) {
+    m.userData.base ??= {t: m.transparent, o: m.opacity, d: m.depthWrite};
+    const b = m.userData.base;
+    m.transparent = xray || b.t; m.opacity = xray ? Math.min(b.o, 0.25) : b.o; m.depthWrite = xray ? false : b.d; m.needsUpdate = true; } });
+};
+
+function visibleByTags(o) {
+  for (let p = o; p && p !== model; p = p.parent) if (hiddenTags.has(p.userData.layer)) return false;
+  return true;
+}
+function applyVis() {
+  model?.traverse(o => {
+    if (o.userData.layer !== undefined) o.visible = !hiddenTags.has(o.userData.layer) && (o.userData.kind !== 'edges' || edgesOn);
+  });
+}
+function computeBox() {
+  box.makeEmpty();
+  model?.updateMatrixWorld(true);
+  model?.traverse(o => { if (o.isMesh && o.userData.kind !== 'edges' && visibleByTags(o) && o.visible) {
+    o.geometry.computeBoundingBox(); box.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld)); } });
+}
+
+function buildTags(info, counts) {
+  const all = (info.layers || []).filter(l => counts[l.name]);
+  const groups = [['Cabinet parts', l => l.name.startsWith('_cs')], ['Walls', l => /^wall#/.test(l.name)], ['Other tags', () => true]];
+  const used = new Set(); let html = '';
+  groups.forEach(([g, test], gi) => {
+    const ls = all.filter(l => !used.has(l.name) && test(l)); ls.forEach(l => used.add(l.name));
+    if (!ls.length) return;
+    html += `<div class="grp"><span>${g}</span><button data-g="${gi}">Toggle all</button></div>` +
+      ls.map(l => `<label class="tag"><input type="checkbox" data-t="${esc(l.name)}" data-g="${gi}" ${hiddenTags.has(l.name) ? '' : 'checked'}><span>${esc(l.name.replace(/^_cs/, ''))}</span><small>${counts[l.name]}</small></label>`).join('');
+  });
+  $('tags').innerHTML = html || '<p class="meta">No tags in this model.</p>';
+}
+$('tags').addEventListener('change', e => {
+  const t = e.target.dataset.t; if (t === undefined) return;
+  e.target.checked ? hiddenTags.delete(t) : hiddenTags.add(t); applyVis();
+});
+$('tags').addEventListener('click', e => {
+  const g = e.target.closest('button')?.dataset.g; if (g === undefined) return;
+  const boxes = [...$('tags').querySelectorAll(`input[data-g="${g}"]`)];
+  const on = !boxes.every(b => b.checked);
+  boxes.forEach(b => { b.checked = on; on ? hiddenTags.delete(b.dataset.t) : hiddenTags.add(b.dataset.t); });
+  applyVis();
+});
+
+function syncChecks() {
+  for (const b of $('tags').querySelectorAll('input[data-t]')) b.checked = !hiddenTags.has(b.dataset.t);
+}
+function applyScene(sc, btn) {
+  hiddenTags.clear(); sc.hidden.forEach(t => hiddenTags.add(t));
+  syncChecks(); applyVis(); computeBox();
+  for (const b of $('scenes').querySelectorAll('button')) b.setAttribute('aria-pressed', b === btn);
+  // Saved cameras can be stale once the design is moved, so keep the scene's
+  // viewing direction and frame whatever the scene shows.
+  if (!sc.eye || !sc.target) return view(ISO);
+  const dir = new THREE.Vector3().fromArray(sc.eye).sub(new THREE.Vector3().fromArray(sc.target));
+  view(dir.lengthSq() > 1e-9 ? dir : ISO);
+}
+function buildScenes(list) {
+  const el = $('scenes');
+  el.hidden = !list?.length; if (!list?.length) return;
+  el.innerHTML = '<span>Scenes saved in the file</span>' + list.map((sc, i) => `<button data-s="${i}" aria-pressed="false" title="${esc(sc.name)}">${esc(sc.name.length > 22 ? sc.name.slice(0, 21) + '…' : sc.name)}</button>`).join('');
+  el.onclick = e => { const b = e.target.closest('button'); if (b) applyScene(list[+b.dataset.s], b); };
+}
+
+async function open(buf, name) {
+  $('status').style.display = 'grid'; prog('Building the scene');
+  const gltf = await new GLTFLoader().parseAsync(buf, '');
+  if (model) scene.remove(model);
+  model = gltf.scene; scene.add(model);
+  const info = gltf.scene.userData || {};
+  hiddenTags.clear();
+  (info.layers || []).forEach(l => l.hidden && hiddenTags.add(l.name));
+  const counts = {}; let tris = 0, parts = 0;
+  model.traverse(o => {
+    if (o.userData.layer !== undefined) counts[o.userData.layer] = (counts[o.userData.layer] || 0) + 1;
+    if (o.userData.definition) parts++;
+    if (o.isMesh && o.userData.kind !== 'edges' && o.geometry.index) tris += o.geometry.index.count / 3;
+    if (o.isMesh) for (const m of [].concat(o.material)) if (m.map) m.map.anisotropy = 8;
+  });
+  buildTags(info, counts); buildScenes(info.scenes); applyVis(); computeBox(); view(ISO);
+  const s = box.getSize(new THREE.Vector3());
+  $('title').textContent = name;
+  $('meta').textContent = `${info.source || 'glTF'} · ${parts.toLocaleString()} parts · ${Math.round(tris).toLocaleString()} triangles · ${Math.round(s.x * 1000)} × ${Math.round(s.z * 1000)} × ${Math.round(s.y * 1000)} mm`;
+  $('status').style.display = 'none';
+}
+
+// picking
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(); let down = null;
+renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
+renderer.domElement.addEventListener('pointerup', e => {
+  if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4 || !model) return;
+  const r = renderer.domElement.getBoundingClientRect();
+  ndc.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+  const hit = ray.intersectObject(model, true).find(h => h.object.isMesh && h.object.userData.kind !== 'edges' && visibleByTags(h.object) && h.object.visible);
+  if (picked) { picked.material = picked.userData.orig; picked = null; }
+  const p = $('pick');
+  if (!hit) { p.style.display = 'none'; return; }
+  const o = hit.object; o.userData.orig = o.material;
+  o.material = o.material.clone(); o.material.emissive = new THREE.Color(0xe2571e); o.material.emissiveIntensity = 0.45; picked = o;
+  const chain = []; for (let n = o; n && n !== model; n = n.parent) if (n.userData.definition) chain.push(n);
+  const top = chain[0];
+  p.innerHTML = `<b>${esc(top ? (top.name || top.userData.definition) : 'Loose geometry')}</b>` +
+    (top ? `Component: ${esc(top.userData.definition)}<br>Tag: ${esc(top.userData.layer)}<br>` : '') +
+    `Material: ${esc(o.material.name || 'Default')}` +
+    (chain.length > 1 ? `<br>Inside: ${chain.slice(1, 4).map(n => esc(n.name || n.userData.definition)).join(' › ')}` : '');
+  p.style.display = 'block';
+});
+
+// drag and drop another .glb
+addEventListener('dragover', e => { e.preventDefault(); $('drop').style.display = 'grid'; });
+addEventListener('dragleave', e => { if (!e.relatedTarget) $('drop').style.display = 'none'; });
+addEventListener('drop', async e => {
+  e.preventDefault(); $('drop').style.display = 'none';
+  const f = e.dataTransfer.files[0]; if (!f) return;
+  if (!/\.glb$/i.test(f.name)) { $('status').style.display = 'grid'; prog('Convert .skp files with skp2glb.py first, then drop the .glb here.'); return; }
+  try { await open(await f.arrayBuffer(), f.name.replace(/\.glb$/i, '')); } catch (err) { prog('Could not open that file: ' + err.message); }
+});
+
+renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+
+try {
+  let buf;
+  if (EMBEDDED) {
+    prog('Decoding the model');
+    buf = Uint8Array.from(atob(EMBEDDED), c => c.charCodeAt(0)).buffer;
+  } else {
+    const res = await fetch('model.glb');
+    if (!res.ok) throw new Error('model.glb not found (' + res.status + ')');
+    const total = +res.headers.get('Content-Length') || 0, reader = res.body.getReader(), chunks = []; let got = 0;
+    for (;;) { const {done, value} = await reader.read(); if (done) break; chunks.push(value); got += value.length;
+      prog(`Downloading the model: ${(got / 1e6).toFixed(1)}${total ? ' of ' + (total / 1e6).toFixed(1) : ''} MB`); }
+    buf = await new Blob(chunks).arrayBuffer();
+  }
+  await open(buf, document.title);
+} catch (e) { prog(e.message + ' — drop a .glb file here to open one.'); console.error(e); }
+}
+</script>
+</body>
+</html>
