@@ -1,0 +1,53 @@
+<!doctype html>
+<!--
+  The smallest three.js page that shows a converted model with its full look.
+  Put it next to look.js and model.glb (made by skp2glb.py) and serve the folder:
+      python3 -m http.server   then open http://localhost:8000/examples/minimal_three.html
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Model with its look</title>
+<style>html,body{margin:0;height:100%;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+            "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+import {setupRenderer, setupScene, prepareModel, visibleBox, fitLights} from '../look.js';
+
+const renderer = new THREE.WebGLRenderer({antialias: true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.05, 500);
+const controls = new OrbitControls(camera, renderer.domElement);
+
+const gltf = await new GLTFLoader().loadAsync(new URLSearchParams(location.search).get('model') || '../model.glb');
+const look = gltf.scene.userData.look;                 // written into the .glb by skp2glb.py
+setupRenderer(THREE, renderer, look);
+const lights = setupScene(THREE, renderer, scene, look, {RoomEnvironment});
+prepareModel(THREE, gltf.scene, renderer, look);
+gltf.scene.traverse(o => { if (o.userData.kind === 'edges') o.visible = false; });
+scene.add(gltf.scene);
+
+const box = visibleBox(THREE, gltf.scene), c = box.getCenter(new THREE.Vector3());
+fitLights(THREE, lights, box);
+const ground = new THREE.Mesh(new THREE.CircleGeometry(40, 64), new THREE.MeshStandardMaterial({color: 0xd8d1c6, roughness: 0.95}));
+ground.rotation.x = -Math.PI / 2; ground.position.set(c.x, box.min.y - 0.002, c.z); ground.receiveShadow = true; scene.add(ground);
+const r = box.getSize(new THREE.Vector3()).length();
+camera.position.set(c.x + r * 0.45, c.y + r * 0.5, c.z + r * 0.7); controls.target.copy(c); controls.update();
+
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+window.ready = true;
+</script>
+</body>
+</html>

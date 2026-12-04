@@ -345,10 +345,14 @@ class _Builder:
         return self.g, bytes(self.bin)
 
 
-def to_glb(model, include_edges=True, root=None):
-    """root: optional definition id to export on its own (used for checks)."""
+def to_glb(model, include_edges=True, root=None, look=None):
+    """root: optional definition id to export on its own (used for checks).
+    look: a look from look.load_look(); writes material finishes and scene settings."""
     b = _Builder(model, include_edges)
     gltf, binary = b.build(root)
+    if look is not None:
+        from look import apply_look
+        b.stats['look'] = apply_look(gltf, look)
     js = json.dumps(gltf, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
     js += b' ' * (-len(js) % 4)
     out = struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(binary))

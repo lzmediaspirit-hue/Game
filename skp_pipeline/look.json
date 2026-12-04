@@ -1,0 +1,34 @@
+{
+  "_about": "The look of a converted model. skp2glb.py writes the material finishes into the .glb as standard glTF PBR values and extensions, and stores the scene settings in the glTF scene extras ('look'). look.js applies those scene settings in any three.js app. Colours are sRGB hex. See LOOK.md.",
+
+  "unpainted": "#efebe4",
+
+  "materials": [
+    {"match": "^csWallBack$", "color": "#efebe4", "opacity": 1, "roughness": 0.9,
+     "note": "Cabinet Sense paints the outside of walls translucent blue as a drafting aid; show it as plaster"},
+    {"match": "^csWall", "roughness": 0.9},
+    {"match": "glass|זכוכית|mirror|מראה", "roughness": 0.05, "metalness": 0,
+     "transmission": 0.9, "ior": 1.5, "thickness": 0.006},
+    {"match": "steel|metal|chrome|nickel|inox|alumin|נירוסטה|מתכת|ידית|handle", "roughness": 0.28, "metalness": 1},
+    {"match": "stone|marble|quartz|granite|caesar|silestone|dekton|סטון|שיש|אבן|קוורץ",
+     "roughness": 0.22, "metalness": 0, "clearcoat": 0.35, "clearcoatRoughness": 0.15},
+    {"match": "gloss|lacquer|לכה|מבריק", "roughness": 0.12, "metalness": 0, "clearcoat": 0.6, "clearcoatRoughness": 0.08},
+    {"match": "white|לבן|טאפ|taupe|matt|מט|paint|צבע", "roughness": 0.42, "metalness": 0,
+     "clearcoat": 0.12, "clearcoatRoughness": 0.3},
+    {"match": "oak|walnut|wood|veneer|עץ|אלון|אגוז|פורניר|^\\d{4}", "roughness": 0.55, "metalness": 0,
+     "clearcoat": 0.08, "clearcoatRoughness": 0.4},
+    {"match": ".*", "roughness": 0.6, "metalness": 0}
+  ],
+
+  "scene": {
+    "toneMapping": "ACES",
+    "exposure": 1.0,
+    "environment": "room",
+    "environmentIntensity": 0.6,
+    "background": "#e9e4dc",
+    "hemi": {"sky": "#fffaf2", "ground": "#8c7f6c", "intensity": 0.55},
+    "sun": {"color": "#fff2e0", "intensity": 2.6, "shadowMapSize": 4096, "shadowRadius": 3},
+    "downlights": {"color": "#ffe6c8", "intensity": 2.2, "spacing": 1.4},
+    "hideTags": ["_csSwing"]
+  }
+}

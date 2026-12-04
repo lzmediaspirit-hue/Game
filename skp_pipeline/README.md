@@ -28,6 +28,9 @@ python3 skp2glb.py model.skp --html model.html     # plus a single-file viewer p
 - **Tags (layers):** each node records its tag, and tags hidden in the file start hidden in the viewer.
 - **Scenes:** each scene's hidden tags and camera direction.
 - **Units:** SketchUp's inches with Z up become metres with Y up.
+- **The look:** material finishes (glossy stone, satin wood, lacquer, metal, glass) and the lighting settings, from `look.json`. Textures stay byte-identical to the SketchUp file. See [LOOK.md](LOOK.md).
+
+To use the model in your own three.js app with the same look, see `look.js` and `examples/minimal_three.html`.
 
 ## Checking a conversion
 
@@ -38,7 +41,8 @@ python3 verify.py model.skp
 This compares the parsed model with the data SketchUp stores in the file:
 - every component's bounding box, which catches wrong transforms, vertices or references;
 - face loop winding against the stored normals;
-- the glTF node tree, where every placement must have its own node.
+- the glTF node tree, where every placement must have its own node;
+- textures, which must be embedded byte for byte with their real-world sizes, and the finish each material gets from `look.json`.
 
 On the sample file all 1,430 bounding boxes match.
 

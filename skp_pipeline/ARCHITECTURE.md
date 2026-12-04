@@ -15,10 +15,15 @@ This pipeline opens SketchUp 2021+ `.skp` files without SketchUp, then converts 
 | `tlv.py` | Reads the tag/length/value records in `model.dat` (a lazy `Node` tree) | ~70 lines |
 | `skp_reader.py` | Turns a `.skp` file into a `Model`: geometry, components, materials, tags, scenes | ~330 lines |
 | `to_gltf.py` | Turns a `Model` into a binary glTF | ~350 lines |
-| `skp2glb.py` | Command line: `.skp` to `.glb`, plus a self-contained `.html` | ~50 lines |
+| `look.json` | The look: material finish rules and scene settings (lights, tone mapping) | |
+| `look.py` | Writes the look into the glTF as standard PBR values and extensions | ~100 lines |
+| `look.js` | Applies the look's scene settings in any three.js app | ~120 lines |
+| `skp2glb.py` | Command line: `.skp` to `.glb`, plus a self-contained `.html` | ~60 lines |
 | `verify.py` | Checks a conversion against the reference data SketchUp keeps in the file | ~140 lines |
 | `viewer.html` | three.js viewer with walk-inside and overview modes | ~600 lines |
 | `FORMAT.md` | The `.skp` file format as worked out from the data | |
+| `LOOK.md` | How textures, finishes and lighting are kept, and how to reuse them elsewhere | |
+| `examples/minimal_three.html` | The smallest three.js page that shows a model with its look | |
 
 The only dependencies are `numpy` and `mapbox_earcut`. The viewer loads three.js 0.170 from jsDelivr.
 
@@ -86,6 +91,8 @@ The full tag map is in `FORMAT.md`.
 | **Units and axes** | The root node scales inches to metres (×0.0254) and rotates SketchUp's Z-up to glTF's Y-up. |
 | **Scene extras** | The source version, the units, all tags with their hidden flags, and the scenes (hidden tags and camera in glTF coordinates). |
 
+**Look stage (`look.py`).** After the glTF is built, each material is matched against the rules in `look.json`. The matched finish is written as roughness, metalness, `KHR_materials_clearcoat` or transmission/IOR/volume, and the scene settings go into `scene.extras.look`. Textures pass through untouched. See `LOOK.md`.
+
 The output is a single GLB with images embedded. The sample file comes to 6.2 MB, with 65k unique and 199k placed triangles.
 
 ---
@@ -101,6 +108,7 @@ The file carries its own reference data, so SketchUp isn't needed to check a con
    - Result on the sample file: 1,430 of 1,430 match. With bug #1 put back, 31 fail, some by up to 81 inches.
 2. **Face loops.** Outlines must run counter-clockwise around the stored normal, and holes clockwise. All 31,124 loops large enough to test pass; slivers under 0.06 mm are skipped.
 3. **glTF node tree.** No node may have two parents, and every visible placement must produce a node. Result: 861 placements written, 861 expected.
+4. **Textures and look.** Every SketchUp texture must be embedded byte for byte, which guarantees full resolution, with its real-world size, and every material must carry the finish `look.json` gives it. Result: 10 of 10 textures identical, 22 materials finished.
 
 The script exits non-zero on failure, so it can run in CI.
 
@@ -123,6 +131,7 @@ render loop ── walk: stepWalk() + drawMap()          overview: OrbitControls
 ```
 
 ### Rendering
+The viewer reads the look stored in the `.glb` and applies it through `look.js`, the same module other apps use:
 - ACES tone mapping and sRGB output.
 - Environment lighting from three.js's `RoomEnvironment`, plus a hemisphere light.
 - One directional "sun" light that casts PCF soft shadows.

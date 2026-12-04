@@ -11,6 +11,9 @@
    face normal, and holes clockwise.
 3. glTF: every node has at most one parent, and every visible placement in
    the SketchUp tree has its node.
+4. Textures and look: every SketchUp texture is embedded byte for byte (so at
+   full resolution) with its real-world size, and every material carries the
+   finish look.json gives it.
 Exits non-zero if a check fails.
 """
 import itertools
@@ -26,6 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import skp_reader  # noqa: E402
 from skp_reader import FLAG_HIDDEN  # noqa: E402
 from to_gltf import to_glb  # noqa: E402
+from look import load_look, rule_for  # noqa: E402
 
 TOL = 0.01  # inches
 
@@ -97,6 +101,54 @@ def check_gltf(m, glb):
     return shared, placed, count(m.root)
 
 
+def _image_size(data):
+    if data[:8] == b'\x89PNG\r\n\x1a\n':
+        return struct.unpack('>II', data[16:24])
+    i = 2
+    while i < len(data) - 9:                     # JPEG: find the SOF marker
+        if data[i] != 0xFF:
+            i += 1
+            continue
+        mk, ln = data[i + 1], struct.unpack('>H', data[i + 2:i + 4])[0]
+        if mk in (0xC0, 0xC1, 0xC2):
+            h, w = struct.unpack('>HH', data[i + 5:i + 9])
+            return w, h
+        i += 2 + ln
+    return None
+
+
+def check_textures(m, glb, look):
+    jl = struct.unpack_from('<I', glb, 12)[0]
+    g = json.loads(glb[20:20 + jl])
+    binary = glb[20 + jl + 8:]
+    by_name = {mt.get('name'): mt for mt in g.get('materials', [])}
+    rows, bad = [], []
+    for mat in m.materials.values():
+        gm = by_name.get(mat.name)
+        if gm is None:
+            continue
+        pbr = gm.get('pbrMetallicRoughness', {})
+        if look is not None:
+            r = rule_for(look, mat.name)
+            if r and 'roughness' in r and abs(pbr.get('roughnessFactor', -1) - r['roughness']) > 1e-9:
+                bad.append('%s: finish missing' % mat.name)
+        if not mat.texture:
+            continue
+        t = pbr.get('baseColorTexture')
+        if t is None:
+            bad.append('%s: texture missing' % mat.name)
+            continue
+        img = g['images'][g['textures'][t['index']]['source']]
+        bv = g['bufferViews'][img['bufferView']]
+        data = binary[bv.get('byteOffset', 0):bv.get('byteOffset', 0) + bv['byteLength']]
+        if data != mat.texture:
+            bad.append('%s: texture bytes differ' % mat.name)
+        if gm.get('extras', {}).get('tex_size') != list(mat.tex_size):
+            bad.append('%s: real-world texture size lost' % mat.name)
+        rows.append((mat.name, _image_size(data), mat.tex_size))
+    return rows, bad
+
+
 def _has_geometry(ents):
     return any(not f.flags & FLAG_HIDDEN for f in ents.faces) or bool(ents.edges)
 
@@ -121,11 +173,21 @@ def main():
     if loops['wrong_winding']:
         ok = False
 
-    glb, stats = to_glb(m)
+    look = load_look()
+    glb, stats = to_glb(m, look=look)
     shared, placed, expected = check_gltf(m, glb)
     print('glTF: %d nodes with several parents, %d placements written, %d expected'
           % (shared, placed, expected))
     if shared or placed != expected:
+        ok = False
+    rows, bad = check_textures(m, glb, look)
+    print('textures: %d embedded byte-identical at full resolution' % (len(rows) - sum('bytes' in b for b in bad)))
+    for name, px, size in rows:
+        print('   %-28s %s px, %.0f x %.0f mm' % (name, '%dx%d' % px if px else '?', size[0] * 25.4, size[1] * 25.4))
+    print('look: finishes on %d materials' % len(stats.get('look', {})))
+    for b in bad:
+        print('   ' + b)
+    if bad:
         ok = False
     print('PASS' if ok else 'FAIL')
     sys.exit(0 if ok else 1)

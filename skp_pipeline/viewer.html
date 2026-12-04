@@ -111,9 +111,10 @@ const EMBEDDED = /*GLB_BASE64*/"";
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const prog = t => { $('prog').textContent = t; };
-let THREE, GLTFLoader, OrbitControls, RoomEnvironment;
+let THREE, GLTFLoader, OrbitControls, RoomEnvironment, LOOK;
 try {
   THREE = await import('three');
+  LOOK = await import('./look.js');   // skp2glb.py --html inlines this module
   ({GLTFLoader} = await import('three/addons/loaders/GLTFLoader.js'));
   ({OrbitControls} = await import('three/addons/controls/OrbitControls.js'));
   ({RoomEnvironment} = await import('three/addons/environments/RoomEnvironment.js'));
@@ -127,11 +128,7 @@ document.body.classList.toggle('coarse', coarse);
 const stage = $('stage');
 const renderer = new THREE.WebGLRenderer({antialias: true});
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 0.95;
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+LOOK.setupRenderer(THREE, renderer, null);   // colour management, tone mapping, soft shadows
 renderer.domElement.tabIndex = 0;
 renderer.domElement.setAttribute('aria-label', '3D room. Drag to look around, use W A S D or the arrow keys to walk.');
 stage.prepend(renderer.domElement);
@@ -150,6 +147,23 @@ const sun = new THREE.DirectionalLight(0xfff4e6, 2.2);
 sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02;
 scene.add(sun, sun.target);
 const room = new THREE.Group(); scene.add(room);  // floor, ceiling, lights
+const downlight = {color: new THREE.Color(0xffe9cf), intensity: 1.6};
+
+// The look stored in the .glb by skp2glb.py (look.json): tone mapping, light rig, environment.
+// Material finishes need nothing here: they are standard glTF and GLTFLoader reads them.
+function applyLook(look) {
+  const l = {...LOOK.DEFAULT_LOOK, ...look};
+  for (const k of ['hemi', 'sun', 'downlights']) l[k] = {...LOOK.DEFAULT_LOOK[k], ...(look[k] || {})};
+  const c = hex => new THREE.Color().setStyle(hex, THREE.SRGBColorSpace);
+  LOOK.setupRenderer(THREE, renderer, l);
+  scene.environmentIntensity = l.environmentIntensity;
+  hemi.color = c(l.hemi.sky); hemi.groundColor = c(l.hemi.ground); hemi.intensity = l.hemi.intensity;
+  sun.color = c(l.sun.color); sun.intensity = l.sun.intensity; sun.shadow.radius = l.sun.shadowRadius;
+  const ms = Math.min(l.sun.shadowMapSize, coarse ? 2048 : 4096);
+  if (sun.shadow.mapSize.x !== ms) { sun.shadow.mapSize.set(ms, ms); sun.shadow.map?.dispose(); sun.shadow.map = null; }
+  downlight.color = c(l.downlights.color); downlight.intensity = l.downlights.intensity;
+  for (const t of l.hideTags || []) walkHidden.add(t);
+}
 let model = null, box = new THREE.Box3(), roomBox = new THREE.Box3(), xray = false, edgesOn = false, ceilingOn = true, picked = null;
 let mode = 'walk', ceiling = null, grid = null;
 const hiddenTags = new Set(), walkHidden = new Set(['_csSwing']);
@@ -202,7 +216,7 @@ function buildRoom() {
   for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
     const x = roomBox.min.x + (i + 0.5) * s.x / nx, z = roomBox.min.z + (j + 0.5) * s.z / nz;
     const d = new THREE.Mesh(disc, glow); d.rotation.x = Math.PI / 2; d.position.set(x, top - 0.003, z); d.userData.ceilingPart = true; room.add(d);
-    const l = new THREE.PointLight(0xffe9cf, 1.6, 6, 2); l.position.set(x, top - 0.25, z); l.userData.ceilingPart = true; room.add(l);
+    const l = new THREE.PointLight(downlight.color, downlight.intensity, 6, 2); l.position.set(x, top - 0.25, z); l.userData.ceilingPart = true; room.add(l);
   }
   // key light through the open side of the room
   const r = Math.max(s.x, s.z);
@@ -592,6 +606,7 @@ async function open(buf, name) {
   model = gltf.scene; scene.add(model);
   const info = gltf.scene.userData || {};
   hiddenTags.clear(); walkHidden.clear(); walkHidden.add('_csSwing');
+  if (info.look) applyLook(info.look);
   (info.layers || []).forEach(l => l.hidden && hiddenTags.add(l.name));
   const counts = {}; let tris = 0, parts = 0;
   model.traverse(o => {
@@ -601,9 +616,9 @@ async function open(buf, name) {
       o.castShadow = o.receiveShadow = true;
       if (o.geometry.index) tris += o.geometry.index.count / 3;
       for (const m of [].concat(o.material)) {
-        if (m.map) m.map.anisotropy = renderer.capabilities.getMaxAnisotropy();
+        for (const k of ['map', 'normalMap', 'roughnessMap']) if (m[k]) m[k].anisotropy = renderer.capabilities.getMaxAnisotropy();
         if (m.name === 'Default') m.color.set(0xefebe4);   // unpainted SketchUp faces read as painted plaster
-        if (m.transparent) o.castShadow = false;
+        if (m.transparent || m.transmission > 0) o.castShadow = false;
       }
     }
   });
