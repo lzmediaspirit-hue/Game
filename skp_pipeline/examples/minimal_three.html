@@ -1,8 +1,10 @@
 <!doctype html>
 <!--
   The smallest three.js page that shows a converted model with its full look.
-  Put it next to look.js and model.glb (made by skp2glb.py) and serve the folder:
+  Put model.glb (made by skp2glb.py) in this examples/ folder, then serve the
+  folder above it (look.js lives there):
       python3 -m http.server   then open http://localhost:8000/examples/minimal_three.html
+  Another model: minimal_three.html?model=path/to/other.glb
 -->
 <html lang="en">
 <head>
@@ -30,7 +32,7 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.05, 500);
 const controls = new OrbitControls(camera, renderer.domElement);
 
-const gltf = await new GLTFLoader().loadAsync(new URLSearchParams(location.search).get('model') || '../model.glb');
+const gltf = await new GLTFLoader().loadAsync(new URLSearchParams(location.search).get('model') || 'model.glb');
 const look = gltf.scene.userData.look;                 // written into the .glb by skp2glb.py
 setupRenderer(THREE, renderer, look);
 const lights = setupScene(THREE, renderer, scene, look, {RoomEnvironment});
