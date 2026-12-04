@@ -66,4 +66,6 @@ On the sample file all 1,430 bounding boxes match.
 
 - **Older files:** SketchUp 2020 and earlier use a different binary layout, and the reader reports that clearly.
 - **Positioned textures:** textures the user positioned by hand use the default projection.
-- **Not yet converted:** dimensions, text, section planes and curved-surface smoothing (faces are flat shaded).
+- **Not yet converted:** dimensions, text and section planes.
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for how the pipeline is built and checked.
