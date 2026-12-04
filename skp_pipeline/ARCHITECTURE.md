@@ -20,7 +20,7 @@ This pipeline opens SketchUp 2021+ `.skp` files without SketchUp, then converts 
 | `look.js` | Applies the look in any three.js app: lights, environment, room, geometry merging | ~270 lines |
 | `skp2glb.py` | Command line: `.skp` to `.glb`, plus a self-contained `.html` | ~60 lines |
 | `verify.py` | Checks a conversion against the reference data SketchUp keeps in the file | ~140 lines |
-| `viewer.html` | three.js viewer with walk-inside and overview modes | ~690 lines |
+| `viewer.html` | three.js viewer with walk-inside and overview modes | ~750 lines |
 | `FORMAT.md` | The `.skp` file format as worked out from the data | |
 | `LOOK.md` | How textures, finishes and lighting are kept, and how to reuse them elsewhere | |
 | `examples/minimal_three.html` | The smallest three.js page that shows a model with its look | |
@@ -149,6 +149,8 @@ A SketchUp file is thousands of small parts. Drawn as loaded, the shop fit-out t
 | **Adaptive resolution** | While moving, the pixel ratio drops if frames are slow and climbs back when they are fast. When the view settles, one frame is drawn at full resolution. |
 | **Capped lights** | Every downlight keeps its glowing disc (one instanced draw), but at most 9 real point lights are placed, brighter and wider, so the room gets the same light. Hiding the ceiling dims them instead of removing them, so no shader is recompiled. |
 | **Cheap glass** | Glass is drawn as a reflective see-through sheet instead of with transmission, which re-renders the scene behind it. The `.glb` keeps real transmission for other tools. |
+| **Phone settings** | On touch screens: resolution capped at 1.5×, cheaper shadow filtering, at most 4 real lights, texture filtering capped at 4×. The resolution isn't switched up when you stop, because each switch costs a hitch. |
+| **Shaders compiled while loading** | Every material is compiled behind the loading screen, so the first steps don't freeze. |
 | **Picking overlay** | The picked part is highlighted with an overlay mesh instead of a cloned material. |
 
 On the test machine's software renderer, a walking frame of the shop went from 3.3 s to 0.73 s and the kitchen from 1.07 s to 0.42 s; on a real GPU both run at the display rate.
@@ -158,9 +160,10 @@ On the test machine's software renderer, a walking frame of the shop went from 3
 - `LOOK.addRoom` adds a procedural oak-plank floor, a ceiling at wall height, and downlights; the ceiling and downlights show only in walk mode.
 
 ### Walking
-- **Floor plan:** every visible mesh's box between 0.12 m and 1.85 m above the floor is marked on a 5 cm grid. Walls are marked separately so the mini-map can draw them darker.
+- **Floor plan:** the real triangles of every visible part are cut to the band between 0.12 m and 1.85 m above the floor and marked on a 5 cm grid: edges for upright faces, the whole area for flat ones such as worktops and shelves. Using triangles rather than each part's bounding box matters: an angled wall's box covers a large triangle of open floor. Each part's footprint is worked out once (about 70 ms for the shop) and reused when tags change. Walls are marked separately so the mini-map can draw them darker.
 - **Clearance:** a two-pass distance transform gives each cell its distance to the nearest obstacle.
-- **Collision:** you can move to a point if it has more than 0.22 m of clearance. When the next step is blocked, movement slides along the obstacle one axis at a time.
+- **Collision:** you can move to a point if it has more than 0.22 m of clearance. Clearance is blended between grid cells, so it changes smoothly instead of in 5 cm steps. When a step is blocked, the part of it pointing into the obstacle is dropped (using the clearance gradient), so you slide along walls at any angle.
+- **Easing:** speed eases in and out over about 0.1 s, and click-to-walk slows down as it arrives.
 - **Start position:** the cell with the most clearance inside the room, facing the middle of the furniture.
 - **Controls:**
   - drag to look, with yaw and pitch clamped to ±77°;
@@ -191,6 +194,7 @@ Walk mode hides edge lines and the `_csSwing` door-swing marks, so the room look
 | 4 | Start position compared clearance in grid cells with a distance in metres | The shop design started 5 cm from a wall, where you could not move | Stuck at the start |
 | 5 | Showing or hiding the ceiling overwrote the look's fill-light strength | Code review | Lighting differed from `look.json` |
 | 6 | Opening another model kept the old one's geometry, materials and textures in GPU memory, and each click cloned a material | Code review | Memory grew with every file and click |
+| 7 | The floor plan marked each part's whole bounding box | The shop's angled walls blocked a large area of open floor | Invisible walls in empty space |
 
 ## 6. Known limits
 - **Older files:** SketchUp files from 2020 and earlier aren't supported.

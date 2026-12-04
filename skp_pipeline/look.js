@@ -82,8 +82,10 @@ export function setupScene(THREE, renderer, scene, look, opts = {}) {
 // shadows, and tags that should not be drawn (door-swing marks).
 // opts.fastGlass: draw glass as see-through reflective sheets instead of with
 // transmission, which re-renders the whole scene behind it every frame.
+// opts.maxAnisotropy: cap texture filtering (it costs memory bandwidth on phones).
 export function prepareModel(THREE, root, renderer, look, opts = {}) {
-  const l = resolveLook(look), hide = new Set(l.hideTags), aniso = renderer.capabilities.getMaxAnisotropy();
+  const l = resolveLook(look), hide = new Set(l.hideTags);
+  const aniso = Math.min(renderer.capabilities.getMaxAnisotropy(), opts.maxAnisotropy || Infinity);
   for (const t of root.userData.layers || []) if (t.hidden) hide.add(t.name);   // tags hidden in the SketchUp file
   const done = new Set();
   root.traverse(o => {

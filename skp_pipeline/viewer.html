@@ -127,7 +127,7 @@ document.body.classList.toggle('coarse', coarse);
 // ---------- renderer and scene
 const stage = $('stage');
 const renderer = new THREE.WebGLRenderer({antialias: true, powerPreference: 'high-performance'});
-const MAX_DPR = Math.min(devicePixelRatio, 2);
+const MAX_DPR = Math.min(devicePixelRatio, coarse ? 1.5 : 2);   // phones: 1.5x is sharp and far cheaper than 3x
 renderer.setPixelRatio(MAX_DPR);
 LOOK.setupRenderer(THREE, renderer, null);   // colour management, tone mapping, soft shadows
 renderer.shadowMap.autoUpdate = false;       // the room does not move: shadows are redrawn only when something changes
@@ -253,19 +253,75 @@ function buildScenes(list) {
 }
 
 // ---------- walkable floor plan (occupancy grid) and mini-map
+// Footprint of one part on the plan: the cells its faces cover between ankle and head
+// height, from the real triangles. (A bounding box covers empty floor whenever a part
+// is angled or L-shaped.) Parts never move, so each footprint is worked out once.
+const footCache = new Map();
+let stamp = new Uint32Array(0), stampGen = 0;
+function clipY(poly, h, above) {   // keep the part of a convex polygon above (or below) height h
+  const out = [];
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length], ia = above ? a[1] >= h : a[1] <= h, ib = above ? b[1] >= h : b[1] <= h;
+    if (ia) out.push(a);
+    if (ia !== ib) { const t = (h - a[1]) / (b[1] - a[1]); out.push([a[0] + (b[0] - a[0]) * t, h, a[2] + (b[2] - a[2]) * t]); }
+  }
+  return out;
+}
+function footprint(o, g, lo, hi) {
+  let cells = footCache.get(o); if (cells) return cells;
+  const geo = o.geometry, P = geo.attributes.position, idx = geo.index, e = o.matrixWorld.elements, n = P.count;
+  const W = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const x = P.getX(i), y = P.getY(i), z = P.getZ(i);
+    W[i * 3] = e[0] * x + e[4] * y + e[8] * z + e[12]; W[i * 3 + 1] = e[1] * x + e[5] * y + e[9] * z + e[13]; W[i * 3 + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+  }
+  if (stamp.length !== g.nx * g.nz) { stamp = new Uint32Array(g.nx * g.nz); stampGen = 0; }
+  const gen = ++stampGen, out = [];
+  const mark = (x, z) => {
+    const i = Math.floor((x - g.x0) / CELL), j = Math.floor((z - g.z0) / CELL);
+    if (i < 0 || j < 0 || i >= g.nx || j >= g.nz) return;
+    const k = j * g.nx + i; if (stamp[k] !== gen) { stamp[k] = gen; out.push(k); }
+  };
+  const seg = (a, b) => { const st = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[2] - a[2]) / (CELL * 0.5)));
+    for (let t = 0; t <= st; t++) mark(a[0] + (b[0] - a[0]) * t / st, a[2] + (b[2] - a[2]) * t / st); };
+  const vert = q => { const v = (idx ? idx.getX(q) : q) * 3; return [W[v], W[v + 1], W[v + 2]]; };
+  const count = idx ? idx.count : n;
+  for (let t = 0; t < count; t += 3) {
+    let poly = [vert(t), vert(t + 1), vert(t + 2)];
+    const y0 = Math.min(poly[0][1], poly[1][1], poly[2][1]), y1 = Math.max(poly[0][1], poly[1][1], poly[2][1]);
+    if (y1 < lo || y0 > hi) continue;
+    if (y0 < lo) poly = clipY(poly, lo, true);
+    if (y1 > hi) poly = clipY(poly, hi, false);
+    if (!poly.length) continue;
+    for (let i = 0; i < poly.length; i++) seg(poly[i], poly[(i + 1) % poly.length]);   // outline
+    if (poly.length < 3) continue;
+    let minx = Infinity, maxx = -Infinity, minz = Infinity, maxz = -Infinity;           // inside (flat parts: tops, shelves)
+    for (const p of poly) { minx = Math.min(minx, p[0]); maxx = Math.max(maxx, p[0]); minz = Math.min(minz, p[2]); maxz = Math.max(maxz, p[2]); }
+    if (maxx - minx < CELL * 2 || maxz - minz < CELL * 2) continue;
+    for (let z = (Math.floor((minz - g.z0) / CELL) + 0.5) * CELL + g.z0; z <= maxz; z += CELL)
+      for (let x = (Math.floor((minx - g.x0) / CELL) + 0.5) * CELL + g.x0; x <= maxx; x += CELL) {
+        let pos = 0, neg = 0;
+        for (let i = 0; i < poly.length; i++) {
+          const a = poly[i], b = poly[(i + 1) % poly.length], c = (b[0] - a[0]) * (z - a[2]) - (b[2] - a[2]) * (x - a[0]);
+          if (c > 0) pos++; else if (c < 0) neg++;
+        }
+        if (!pos || !neg) mark(x, z);
+      }
+  }
+  cells = Int32Array.from(out); footCache.set(o, cells);
+  return cells;
+}
 function rebuildGrid() {
   if (!model || roomBox.isEmpty()) return;
   const pad = 1.2, x0 = roomBox.min.x - pad, z0 = roomBox.min.z - pad;
   const nx = Math.ceil((roomBox.max.x - roomBox.min.x + 2 * pad) / CELL), nz = Math.ceil((roomBox.max.z - roomBox.min.z + 2 * pad) / CELL);
-  const occ = new Uint8Array(nx * nz), y0 = roomBox.min.y;
+  const g = {x0, z0, nx, nz}, occ = new Uint8Array(nx * nz), lo = roomBox.min.y + 0.12, hi = roomBox.min.y + 1.85;
   const area = (roomBox.max.x - roomBox.min.x) * (roomBox.max.z - roomBox.min.z);
   for (const [o, b] of meshBoxes()) {
-    if (b.max.y < y0 + 0.12 || b.min.y > y0 + 1.85) continue;          // below the feet or above the head
-    if ((b.max.x - b.min.x) * (b.max.z - b.min.z) > area * 0.6) continue; // floor or ceiling slabs
-    const wall = isWall(o) ? 2 : 1;
-    const i0 = Math.max(0, Math.floor((b.min.x - x0) / CELL)), i1 = Math.min(nx - 1, Math.floor((b.max.x - x0) / CELL));
-    const j0 = Math.max(0, Math.floor((b.min.z - z0) / CELL)), j1 = Math.min(nz - 1, Math.floor((b.max.z - z0) / CELL));
-    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) occ[j * nx + i] = Math.max(occ[j * nx + i], wall);
+    if (b.max.y < lo || b.min.y > hi) continue;                                       // below the feet or above the head
+    if ((b.max.x - b.min.x) * (b.max.z - b.min.z) > area * 0.6 && b.max.y - b.min.y < 0.3) continue;  // floor or ceiling slabs
+    const v = isWall(o) ? 2 : 1;
+    for (const k of footprint(o, g, lo, hi)) if (occ[k] < v) occ[k] = v;
   }
   // distance (in cells) to the nearest obstacle, two-pass chamfer
   const dist = new Float32Array(nx * nz).fill(1e9);
@@ -280,12 +336,12 @@ function rebuildGrid() {
   grid = {x0, z0, nx, nz, occ, dist};
   drawMapBase();
 }
-function cellOf(x, z) { return [Math.floor((x - grid.x0) / CELL), Math.floor((z - grid.z0) / CELL)]; }
-function clearance(x, z) {
+function clearance(x, z) {   // metres to the nearest obstacle, blended between cell centres so it changes smoothly
   if (!grid) return 1e9;
-  const [i, j] = cellOf(x, z);
-  if (i < 0 || j < 0 || i >= grid.nx || j >= grid.nz) return -1;
-  return grid.dist[j * grid.nx + i] * CELL;
+  const fx = (x - grid.x0) / CELL - 0.5, fz = (z - grid.z0) / CELL - 0.5, i = Math.floor(fx), j = Math.floor(fz);
+  if (i < 0 || j < 0 || i >= grid.nx - 1 || j >= grid.nz - 1) return -1;
+  const u = fx - i, v = fz - j, d = grid.dist, k = j * grid.nx + i, w = grid.nx;
+  return ((d[k] * (1 - u) + d[k + 1] * u) * (1 - v) + (d[k + w] * (1 - u) + d[k + w + 1] * u) * v) * CELL;
 }
 const free = (x, z) => clearance(x, z) > RADIUS;
 // How enclosed a cell is: of 16 directions, how many reach a wall before leaving the plan.
@@ -372,18 +428,28 @@ mapc.addEventListener('click', e => {
 
 // ---------- walking
 const keys = new Set(); let yaw = 0, pitch = 0, auto = null, stickVec = [0, 0], moved = false;
-const pos = new THREE.Vector3();
+const pos = new THREE.Vector3(), vel = new THREE.Vector2();
 function placeCamera() { camera.position.set(pos.x, roomBox.min.y + EYE, pos.z); camera.rotation.set(pitch, yaw, 0); }
 function lookAtPoint(x, z) { yaw = Math.atan2(-(x - pos.x), -(z - pos.z)); pitch = -0.08; }
 function goTo(x, z) { auto = [x, z]; markMoved(); }
 function markMoved() { if (!moved) { moved = true; setTimeout(() => $('help').classList.add('gone'), 2500); } }
 function tryMove(dx, dz) {
-  const nx = pos.x + dx, nz = pos.z + dz;
-  if (free(nx, nz)) { pos.x = nx; pos.z = nz; return true; }
-  let ok = false;
-  if (free(nx, pos.z)) { pos.x = nx; ok = true; }       // slide along obstacles
-  if (free(pos.x, nz)) { pos.z = nz; ok = true; }
-  return ok;
+  const c0 = clearance(pos.x, pos.z);
+  // a step is fine if it keeps clear, or (when already too close, e.g. after showing a tag) moves away
+  const ok = (x, z) => { const c = clearance(x, z); return c > RADIUS || (c0 <= RADIUS && c > c0); };
+  const go = (x, z) => { pos.x += x; pos.z += z; return true; };
+  if (ok(pos.x + dx, pos.z + dz)) return go(dx, dz);
+  // slide: keep the part of the step along the obstacle, drop the part into it
+  const x = pos.x + dx, z = pos.z + dz;
+  let gx = clearance(x + CELL, z) - clearance(x - CELL, z), gz = clearance(x, z + CELL) - clearance(x, z - CELL);
+  const gl = Math.hypot(gx, gz);
+  if (gl > 1e-6) {
+    gx /= gl; gz /= gl; const into = dx * gx + dz * gz;
+    if (into < 0 && ok(pos.x + dx - into * gx, pos.z + dz - into * gz)) return go(dx - into * gx, dz - into * gz);
+  }
+  if (ok(pos.x + dx, pos.z)) return go(dx, 0);
+  if (ok(pos.x, pos.z + dz)) return go(0, dz);
+  return false;
 }
 function stepWalk(dt) {
   let f = 0, s = 0;
@@ -394,22 +460,28 @@ function stepWalk(dt) {
   if (keys.has('ArrowLeft') || keys.has('KeyQ')) yaw += 1.8 * dt;
   if (keys.has('ArrowRight') || keys.has('KeyE')) yaw -= 1.8 * dt;
   f += -stickVec[1]; s += stickVec[0];
-  const speed = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? RUN : WALK) * dt;
+  const speed = keys.has('ShiftLeft') || keys.has('ShiftRight') ? RUN : WALK;
+  let tx = 0, tz = 0;                                  // the velocity we want, in m/s
   if (f || s) {
     auto = null; markMoved();
-    const len = Math.hypot(f, s) > 1 ? Math.hypot(f, s) : 1;
+    const len = Math.max(1, Math.hypot(f, s));
     const sin = Math.sin(yaw), cos = Math.cos(yaw);
-    tryMove((-sin * f + cos * s) / len * speed, (-cos * f - sin * s) / len * speed);
+    tx = (-sin * f + cos * s) / len * speed; tz = (-cos * f - sin * s) / len * speed;
   } else if (auto) {
     const dx = auto[0] - pos.x, dz = auto[1] - pos.z, d = Math.hypot(dx, dz);
     if (d < 0.03) auto = null;
     else {
       const want = Math.atan2(-dx, -dz); let dy = want - yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
       yaw += dy * Math.min(1, dt * 4);
-      const st = Math.min(d, WALK * 1.3 * dt);
-      if (!tryMove(dx / d * st, dz / d * st)) auto = null;
+      const st = Math.min(WALK * 1.3, d * 3);          // slow down on arrival
+      tx = dx / d * st; tz = dz / d * st;
     }
   }
+  // ease towards it: about 0.1 s to start and stop, like a person walking, no jolts
+  const k = 1 - Math.exp(-dt * 10);
+  vel.x += (tx - vel.x) * k; vel.y += (tz - vel.y) * k;
+  if (Math.abs(vel.x) + Math.abs(vel.y) < 1e-3 && !tx && !tz) vel.set(0, 0);
+  else if (!tryMove(vel.x * dt, vel.y * dt)) { vel.set(0, 0); auto = null; }
   placeCamera();
 }
 addEventListener('keydown', e => {
@@ -531,6 +603,7 @@ $('bPanel').onclick = e => {
 let walkSaved = null;
 function setMode(m) {
   if (m === mode) return;
+  vel.set(0, 0);
   if (mode === 'walk') walkSaved = {x: pos.x, z: pos.z, yaw, pitch, fov: camera.fov};
   mode = m;
   document.body.classList.toggle('walk', m === 'walk');
@@ -598,10 +671,12 @@ async function open(buf, name) {
   const info = model.userData || {};
   // the look stored in the .glb by skp2glb.py (look.json); material finishes are standard glTF
   look = LOOK.resolveLook(info.look);
+  if (coarse) look.downlights = {...look.downlights, maxLights: Math.min(4, look.downlights.maxLights)};
   LOOK.setupRenderer(THREE, renderer, look);
+  if (coarse) renderer.shadowMap.type = THREE.PCFShadowMap;   // fewer shadow samples per pixel
   lights = LOOK.setupScene(THREE, renderer, scene, look, {RoomEnvironment, maxShadowMapSize: coarse ? 2048 : 4096});
   scene.background = BG[mode];
-  LOOK.prepareModel(THREE, model, renderer, look, {fastGlass: true});
+  LOOK.prepareModel(THREE, model, renderer, look, {fastGlass: true, maxAnisotropy: coarse ? 4 : 16});
   hiddenTags.clear(); walkHidden.clear(); look.hideTags.forEach(t => walkHidden.add(t));
   (info.layers || []).forEach(l => l.hidden && hiddenTags.add(l.name));
   const counts = {}; let tris = 0, parts = 0;
@@ -612,6 +687,7 @@ async function open(buf, name) {
   });
   prog('Optimising the geometry');
   merged = LOOK.mergeModel(THREE, model); scene.add(merged);
+  footCache.clear();
   buildTags(info, counts); buildScenes(info.scenes); applyVis();
   computeBox();
   // the room: walls if the model has them, else everything that is visible
@@ -627,6 +703,10 @@ async function open(buf, name) {
   if (mode === 'walk') { startWalk(); camera.updateProjectionMatrix(); placeCamera(); }
   else { computeBox(); view(ISO); }
   setHelp();
+  // compile every shader now, so the first steps do not stutter
+  prog('Preparing the materials');
+  try { await renderer.compileAsync(scene, camera); } catch {}
+  invalidate(true);
   $('status').style.display = 'none';
 }
 
@@ -659,7 +739,7 @@ renderer.setAnimationLoop(t => {
     }
     stillSince = 0; setDpr(moveDpr); dirty = true;
   } else if (!stillSince) stillSince = t;
-  else if (t - stillSince > 250 && renderer.getPixelRatio() < MAX_DPR) setDpr(MAX_DPR);
+  else if (!coarse && t - stillSince > 300 && renderer.getPixelRatio() < MAX_DPR) setDpr(MAX_DPR);
   if (!dirty) return;
   dirty = false;
   if (mode === 'walk') drawMap();
