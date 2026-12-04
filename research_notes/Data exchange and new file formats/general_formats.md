@@ -180,6 +180,7 @@ Four container patterns recur: a ZIP archive of XML/JSON parts plus a manifest (
 
 ### Gaps
 - No quantitative data found on how many application formats use each pattern.
+- The footer-indexed layout is described here only for Parquet; that ORC and the Arrow file format follow the same pattern is the researcher's recollection, not sourced in this session.
 - LoC's own format description page for SQLite was not fetched; the LoC recommendation is reported via sqlite.org.
 
 ## 6. Recent formats and proposals (2020-2026) that try to fix these problems, and their adoption
@@ -224,4 +225,4 @@ Tabular metadata / packaging
 - The canonical KDL 2.0.0 release date was not confirmed from github.com directly (only a mirror was returned); the researcher's recollection is Dec 2024.
 - CSVW adoption could not be quantified, and no source directly compares CSVW with Data Package uptake.
 - JSON5 adoption figures (e.g. npm download counts) were not retrieved.
-- F3's venue is believed to be SIGMOD 2025 (PACMMOD); only the Crossref DOI record was surfaced, not the paper text.
+- F3's venue is believed to be SIGMOD 2025 (PACMMOD); only the Crossref DOI record was surfaced, not the paper text. The name expansion ("Future-proof File Format") and the CMU/Tsinghua authorship lineage are from the researcher's recollection and were not verified in this session.
