@@ -9,7 +9,7 @@ The look has four parts, and each one lives in a definite place:
 | 1. **Textures and colours** | Inside the `.glb`: the original image files and real-world texture sizes from the `.skp` | Any glTF reader |
 | 2. **Finishes** (gloss, metal, glass) | Inside the `.glb` as standard glTF PBR values and extensions, from `look.json` | Any glTF reader that supports the extensions |
 | 3. **Scene look** (tone mapping, exposure, environment, lights) | Inside the `.glb` as `scene.extras.look`, from `look.json` | `look.js` in three.js; set by hand elsewhere |
-| 4. **Room dressing** (plank floor, ceiling, downlights) | The viewer only | `viewer.html` (and `addDownlights` in `look.js`) |
+| 4. **Room dressing** (plank floor, ceiling, downlights) | The viewer only | `addRoom` in `look.js` |
 
 ```
 model.skp ──skp_reader──▶ Model ──to_gltf──▶ glTF ──look.py + look.json──▶ model.glb
@@ -91,23 +91,25 @@ glTF can't store lighting or camera settings, so the `scene` section of `look.js
 | `environmentIntensity` | 0.6 | |
 | `hemi` | Warm sky (#fffaf2) over a brown floor bounce (#8c7f6c), 0.55 | Fill light so shaded sides aren't black |
 | `sun` | Warm white (#fff2e0), 2.6, 4096 px soft shadow map | Key light with soft shadows, from above the front-right |
-| `downlights` | Warm (#ffe6c8), 2.2, one every 1.4 m | Recessed ceiling lights for interior views |
+| `downlights` | Warm (#ffe6c8), 2.2, one every 1.4 m, at most 9 real lights | Recessed ceiling lights for interior views |
 | `hideTags` | `_csSwing` | Door-swing marks aren't part of the finished room |
 
 **In three.js,** `look.js` applies all of this:
 
 ```js
-import {setupRenderer, setupScene, prepareModel, visibleBox, fitLights, addDownlights} from './look.js';
+import {setupRenderer, setupScene, prepareModel, mergeModel, visibleBox, fitLights} from './look.js';
 const gltf = await new GLTFLoader().loadAsync('model.glb');
 const look = gltf.scene.userData.look;
 setupRenderer(THREE, renderer, look);                           // sRGB output, ACES, soft shadows
 const lights = setupScene(THREE, renderer, scene, look, {RoomEnvironment});
 prepareModel(THREE, gltf.scene, renderer, look);                // anisotropy, shadows, hidden tags
-scene.add(gltf.scene);
+scene.add(mergeModel(THREE, gltf.scene));                       // same picture in far fewer draw calls
 fitLights(THREE, lights, visibleBox(THREE, gltf.scene));        // key light and shadow sized to the model
 ```
 
-`examples/minimal_three.html` is a complete page that does this in about 40 lines. `viewer.html` uses the same module; `skp2glb.py --html` inlines it so the page is a single file.
+`examples/minimal_three.html` is a complete page that does this in about 40 lines.
+
+`mergeModel` is optional; it doesn't change the picture. It joins the thousands of SketchUp parts into one mesh per material and tag, which is what keeps large designs smooth. For a viewer that should stay light on phones, `prepareModel(..., {fastGlass: true})` draws glass without transmission, and `addRoom` adds the walk-through floor, ceiling and downlights. `viewer.html` uses the same module; `skp2glb.py --html` inlines it so the page is a single file.
 
 **In other tools,** the materials load by themselves. Recreate the scene settings from the table above:
 - **Blender:** File → Import → glTF 2.0 maps the clearcoat, transmission, IOR and volume extensions to the Principled BSDF. For lighting:
@@ -122,9 +124,9 @@ fitLights(THREE, lights, visibleBox(THREE, gltf.scene));        // key light and
 The `.skp` contains the cabinets and walls, but no floor finish, ceiling or light fittings. The viewer adds these for the walk-through:
 - a procedural oak-plank floor (a 1024 px canvas texture, planks about 1.6 m long);
 - a ceiling at wall height;
-- downlights on a 1.4 m grid.
+- downlights on a 1.4 m grid: each gets a glowing disc, and at most 9 real lights (`downlights.maxLights`) light the room.
 
-They aren't written into the `.glb`, so the file holds only what the designer drew. `addDownlights` in `look.js` gives other three.js apps the same downlights.
+They aren't written into the `.glb`, so the file holds only what the designer drew. `addRoom` in `look.js` gives other three.js apps the same room.
 
 ## Checklist for using the pipeline somewhere else
 

@@ -17,7 +17,6 @@
 Exits non-zero if a check fails.
 """
 import itertools
-import json
 import os
 import struct
 import sys
@@ -28,7 +27,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import skp_reader  # noqa: E402
 from skp_reader import FLAG_HIDDEN  # noqa: E402
-from to_gltf import to_glb  # noqa: E402
+from to_gltf import read_glb, to_glb  # noqa: E402
 from look import load_look, rule_for  # noqa: E402
 
 TOL = 0.01  # inches
@@ -82,9 +81,7 @@ def check_loops(m):
     return c
 
 
-def check_gltf(m, glb):
-    jl = struct.unpack_from('<I', glb, 12)[0]
-    g = json.loads(glb[20:20 + jl])
+def check_gltf(m, g):
     parents = Counter(c for n in g['nodes'] for c in n.get('children', []))
     shared = sum(1 for v in parents.values() if v > 1)
     placed = sum(1 for n in g['nodes'] if 'definition' in n.get('extras', {}))
@@ -117,10 +114,7 @@ def _image_size(data):
     return None
 
 
-def check_textures(m, glb, look):
-    jl = struct.unpack_from('<I', glb, 12)[0]
-    g = json.loads(glb[20:20 + jl])
-    binary = glb[20 + jl + 8:]
+def check_textures(m, g, binary, look):
     by_name = {mt.get('name'): mt for mt in g.get('materials', [])}
     rows, bad = [], []
     for mat in m.materials.values():
@@ -175,12 +169,13 @@ def main():
 
     look = load_look()
     glb, stats = to_glb(m, look=look)
-    shared, placed, expected = check_gltf(m, glb)
+    g, binary = read_glb(glb)
+    shared, placed, expected = check_gltf(m, g)
     print('glTF: %d nodes with several parents, %d placements written, %d expected'
           % (shared, placed, expected))
     if shared or placed != expected:
         ok = False
-    rows, bad = check_textures(m, glb, look)
+    rows, bad = check_textures(m, g, binary, look)
     print('textures: %d embedded byte-identical at full resolution' % (len(rows) - sum('bytes' in b for b in bad)))
     for name, px, size in rows:
         print('   %-28s %s px, %.0f x %.0f mm' % (name, '%dx%d' % px if px else '?', size[0] * 25.4, size[1] * 25.4))

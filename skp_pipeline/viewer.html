@@ -126,109 +126,54 @@ document.body.classList.toggle('coarse', coarse);
 
 // ---------- renderer and scene
 const stage = $('stage');
-const renderer = new THREE.WebGLRenderer({antialias: true});
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const renderer = new THREE.WebGLRenderer({antialias: true, powerPreference: 'high-performance'});
+const MAX_DPR = Math.min(devicePixelRatio, 2);
+renderer.setPixelRatio(MAX_DPR);
 LOOK.setupRenderer(THREE, renderer, null);   // colour management, tone mapping, soft shadows
+renderer.shadowMap.autoUpdate = false;       // the room does not move: shadows are redrawn only when something changes
 renderer.domElement.tabIndex = 0;
 renderer.domElement.setAttribute('aria-label', '3D room. Drag to look around, use W A S D or the arrow keys to walk.');
 stage.prepend(renderer.domElement);
 const scene = new THREE.Scene();
 const BG = {walk: new THREE.Color().setStyle('#d9d3c9', THREE.SRGBColorSpace), overview: new THREE.Color().setStyle('#ece7df', THREE.SRGBColorSpace)};
-scene.background = BG.walk.clone();
-const pmrem = new THREE.PMREMGenerator(renderer);
-scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.55;
 const camera = new THREE.PerspectiveCamera(65, 1, 0.05, 500);
 camera.rotation.order = 'YXZ';
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true; controls.enabled = false;
-const hemi = new THREE.HemisphereLight(0xfffaf2, 0x8c7f6c, 0.9); scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xfff4e6, 2.2);
-sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02;
-scene.add(sun, sun.target);
-const room = new THREE.Group(); scene.add(room);  // floor, ceiling, lights
-const downlight = {color: new THREE.Color(0xffe9cf), intensity: 1.6};
-
-// The look stored in the .glb by skp2glb.py (look.json): tone mapping, light rig, environment.
-// Material finishes need nothing here: they are standard glTF and GLTFLoader reads them.
-function applyLook(look) {
-  const l = {...LOOK.DEFAULT_LOOK, ...look};
-  for (const k of ['hemi', 'sun', 'downlights']) l[k] = {...LOOK.DEFAULT_LOOK[k], ...(look[k] || {})};
-  const c = hex => new THREE.Color().setStyle(hex, THREE.SRGBColorSpace);
-  LOOK.setupRenderer(THREE, renderer, l);
-  scene.environmentIntensity = l.environmentIntensity;
-  hemi.color = c(l.hemi.sky); hemi.groundColor = c(l.hemi.ground); hemi.intensity = l.hemi.intensity;
-  sun.color = c(l.sun.color); sun.intensity = l.sun.intensity; sun.shadow.radius = l.sun.shadowRadius;
-  const ms = Math.min(l.sun.shadowMapSize, coarse ? 2048 : 4096);
-  if (sun.shadow.mapSize.x !== ms) { sun.shadow.mapSize.set(ms, ms); sun.shadow.map?.dispose(); sun.shadow.map = null; }
-  downlight.color = c(l.downlights.color); downlight.intensity = l.downlights.intensity;
-  for (const t of l.hideTags || []) walkHidden.add(t);
-}
-let model = null, box = new THREE.Box3(), roomBox = new THREE.Box3(), xray = false, edgesOn = false, ceilingOn = true, picked = null;
+// model: the glTF tree as loaded, never drawn, used for picking, tags and the floor plan.
+// merged: what is drawn, one mesh per material and tag path (LOOK.mergeModel).
+let lights = null, room = null, merged = null, highlight = null, look = LOOK.resolveLook(null);
+let model = null, box = new THREE.Box3(), roomBox = new THREE.Box3(), xray = false, edgesOn = false, ceilingOn = true;
 let mode = 'walk', ceiling = null, grid = null;
-const hiddenTags = new Set(), walkHidden = new Set(['_csSwing']);
+const hiddenTags = new Set(), walkHidden = new Set(look.hideTags);
 
+// Render on demand: a frame is drawn only when the camera moved or something changed.
+let dirty = true;
+function invalidate(shadows) { dirty = true; if (shadows) renderer.shadowMap.needsUpdate = true; }
 const resize = () => {
   const w = stage.clientWidth, h = stage.clientHeight;
-  renderer.setSize(w, h, false); camera.aspect = w / Math.max(h, 1); camera.updateProjectionMatrix();
+  renderer.setSize(w, h, false); camera.aspect = w / Math.max(h, 1); camera.updateProjectionMatrix(); invalidate();
 };
 const ro = new ResizeObserver(resize); ro.observe(stage);
 
-// ---------- floor texture: oak planks drawn once on a canvas
-function plankTexture() {
-  const c = document.createElement('canvas'); c.width = c.height = 1024;
-  const g = c.getContext('2d'); const rows = 8, h = 1024 / rows;
-  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (let r = 0; r < rows; r++) {
-    let x = -rnd() * 600;
-    while (x < 1024) {
-      const len = 460 + rnd() * 380, t = (rnd() - 0.5) * 22;
-      g.fillStyle = `rgb(${178 + t},${138 + t * 0.9},${98 + t * 0.7})`; g.fillRect(x, r * h, len, h);
-      for (let k = 0; k < 26; k++) {  // grain
-        const y = r * h + rnd() * h; g.strokeStyle = `rgba(95,60,30,${0.06 + rnd() * 0.1})`; g.lineWidth = 0.6 + rnd() * 1.4;
-        g.beginPath(); g.moveTo(x, y); g.bezierCurveTo(x + len * 0.3, y + (rnd() - 0.5) * 8, x + len * 0.7, y + (rnd() - 0.5) * 8, x + len, y + (rnd() - 0.5) * 6); g.stroke();
-      }
-      g.fillStyle = 'rgba(60,40,20,.55)'; g.fillRect(x, r * h, 2, h);
-      x += len;
-    }
-    g.fillStyle = 'rgba(60,40,20,.5)'; g.fillRect(0, r * h, 1024, 2);
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = renderer.capabilities.getMaxAnisotropy();
-  return t;
-}
-const floorTex = plankTexture();
-
+// ---------- the room the .skp does not draw: floor, ceiling, downlights (look.js)
 function buildRoom() {
-  room.clear();
-  const s = roomBox.getSize(new THREE.Vector3()), c = roomBox.getCenter(new THREE.Vector3());
-  const pad = 1.4, fw = s.x + pad * 2, fd = s.z + pad * 2;
-  const tex = floorTex.clone(); tex.needsUpdate = true; tex.repeat.set(fw / 1.6, fd / 1.6);
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(fw, fd), new THREE.MeshStandardMaterial({map: tex, roughness: 0.55, metalness: 0}));
-  floor.rotation.x = -Math.PI / 2; floor.position.set(c.x, roomBox.min.y - 0.001, c.z); floor.receiveShadow = true;
-  floor.userData.floor = true; room.add(floor);
-  const top = roomBox.max.y;
-  ceiling = new THREE.Mesh(new THREE.PlaneGeometry(s.x, s.z), new THREE.MeshStandardMaterial({color: 0xf6f3ee, roughness: 0.95, side: THREE.DoubleSide}));
-  ceiling.rotation.x = Math.PI / 2; ceiling.position.set(c.x, top, c.z); room.add(ceiling);
-  // recessed downlights on a grid across the ceiling
-  const nx = Math.max(1, Math.round(s.x / 1.4)), nz = Math.max(1, Math.round(s.z / 1.4));
-  const disc = new THREE.CircleGeometry(0.06, 24), glow = new THREE.MeshBasicMaterial({color: 0xfff6e8});
-  for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
-    const x = roomBox.min.x + (i + 0.5) * s.x / nx, z = roomBox.min.z + (j + 0.5) * s.z / nz;
-    const d = new THREE.Mesh(disc, glow); d.rotation.x = Math.PI / 2; d.position.set(x, top - 0.003, z); d.userData.ceilingPart = true; room.add(d);
-    const l = new THREE.PointLight(downlight.color, downlight.intensity, 6, 2); l.position.set(x, top - 0.25, z); l.userData.ceilingPart = true; room.add(l);
-  }
-  // key light through the open side of the room
-  const r = Math.max(s.x, s.z);
-  sun.position.set(c.x + r * 0.6, top + r * 1.2, c.z + r * 1.1); sun.target.position.copy(c);
-  const sc = sun.shadow.camera; sc.left = sc.bottom = -r; sc.right = sc.top = r; sc.near = 0.1; sc.far = r * 5; sc.updateProjectionMatrix();
+  if (room) { scene.remove(room.group); LOOK.dispose(room.group); }
+  room = LOOK.addRoom(THREE, renderer, scene, roomBox, look);
+  room.floor.userData.floor = true;
+  room.lamps = room.downlights.children.filter(o => o.isLight);
+  for (const l of room.lamps) l.userData.on = l.intensity;
+  LOOK.fitLights(THREE, lights, roomBox);
   applyCeiling();
 }
 function applyCeiling() {
+  if (!room) return;
   const show = ceilingOn && mode === 'walk';
-  if (ceiling) ceiling.visible = show;
-  room.children.forEach(o => { if (o.userData.ceilingPart) o.visible = show; });
-  hemi.intensity = show ? 0.75 : 1.0;
+  room.ceiling.visible = show;
+  room.downlights.children.forEach(o => { if (!o.isLight) o.visible = show; });
+  // dimming instead of hiding keeps the light count, so no shader is recompiled
+  for (const l of room.lamps) l.intensity = show ? l.userData.on : 0;
+  invalidate(true);
 }
 
 // ---------- visibility, tags, scenes
@@ -243,13 +188,11 @@ function visibleByTags(o, hid = effectiveHidden()) {
 }
 function applyVis() {
   const hid = effectiveHidden();
-  model?.traverse(o => {
-    if (o.userData.layer !== undefined) o.visible = !hid.has(o.userData.layer) && (o.userData.kind !== 'edges' || edgesOn);
-  });
+  for (const m of merged?.children || []) m.visible = !m.userData.tags.some(t => hid.has(t)) && (m.userData.kind !== 'edges' || edgesOn);
+  invalidate(true);
 }
 function meshBoxes(filter) {
   const out = []; const hid = effectiveHidden();
-  model?.updateMatrixWorld(true);
   model?.traverse(o => {
     if (!o.isMesh || o.userData.kind === 'edges' || !visibleByTags(o, hid)) return;
     if (filter && !filter(o)) return;
@@ -365,7 +308,7 @@ function bestSpot() {  // a roomy point well inside the room: clearance weighted
   for (let j = 0; j < grid.nz; j += step) for (let i = 0; i < grid.nx; i += step) {
     const x = grid.x0 + (i + 0.5) * CELL, z = grid.z0 + (j + 0.5) * CELL;
     if (x < roomBox.min.x + inset || x > roomBox.max.x - inset || z < roomBox.min.z + inset || z > roomBox.max.z - inset) continue;
-    const d = grid.dist[j * grid.nx + i];
+    const d = grid.dist[j * grid.nx + i] * CELL;  // clearance in metres
     if (d < RADIUS * 1.5 || d <= bs) continue;    // d bounds the score: skip cells that cannot win
     const e = enclosure(i, j);
     if (e < 0.4) continue;                        // behind or beside the walls, not in the room
@@ -390,12 +333,14 @@ function nearestFree(x, z) {
   return [x, z];
 }
 const mapc = $('mapc'), mctx = mapc.getContext('2d'); let mapBase = null, mapScale = 1, mapOff = [0, 0];
+const baseCanvas = document.createElement('canvas'), bctx = baseCanvas.getContext('2d');  // the plan, drawn once per change
 function drawMapBase() {
   const W = mapc.width, H = mapc.height;
   const sx = roomBox.max.x - roomBox.min.x + 1.2, sz = roomBox.max.z - roomBox.min.z + 1.2;
   mapScale = Math.min(W / sx, H / sz);
   mapOff = [W / 2 - (roomBox.min.x + roomBox.max.x) / 2 * mapScale, H / 2 - (roomBox.min.z + roomBox.max.z) / 2 * mapScale];
-  const css = getComputedStyle(document.body);
+  baseCanvas.width = W; baseCanvas.height = H;
+  const mctx = bctx;
   mctx.clearRect(0, 0, W, H);
   mctx.fillStyle = '#e4ddd1'; mctx.fillRect(roomBox.min.x * mapScale + mapOff[0], roomBox.min.z * mapScale + mapOff[1], (roomBox.max.x - roomBox.min.x) * mapScale, (roomBox.max.z - roomBox.min.z) * mapScale);
   const cs = Math.max(1, CELL * mapScale);
@@ -404,11 +349,11 @@ function drawMapBase() {
     mctx.fillStyle = o === 2 ? '#3a3b3d' : '#8b6f55';
     mctx.fillRect((grid.x0 + i * CELL) * mapScale + mapOff[0], (grid.z0 + j * CELL) * mapScale + mapOff[1], cs + 0.5, cs + 0.5);
   }
-  mapBase = mctx.getImageData(0, 0, W, H);
+  mapBase = baseCanvas;
 }
 function drawMap() {
   if (!mapBase || mode !== 'walk') return;
-  mctx.putImageData(mapBase, 0, 0);
+  mctx.clearRect(0, 0, mapc.width, mapc.height); mctx.drawImage(mapBase, 0, 0);
   const px = camera.position.x * mapScale + mapOff[0], pz = camera.position.z * mapScale + mapOff[1];
   const yaw = camera.rotation.y, half = THREE.MathUtils.degToRad(camera.fov * camera.aspect / 2);
   const fwd = a => [px - Math.sin(yaw + a) * 60, pz - Math.cos(yaw + a) * 60];
@@ -520,16 +465,17 @@ function moveStick(e) {
 
 // ---------- picking
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+const HIGHLIGHT = new THREE.MeshBasicMaterial({color: 0xe2571e, transparent: true, opacity: 0.35, depthWrite: false,
+  polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide});
 function clickAt(e) {
   if (!model) return;
   const r = canvas.getBoundingClientRect();
   ndc.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
   ray.setFromCamera(ndc, camera);
   const hid = effectiveHidden();
-  const hits = ray.intersectObjects([model, ...room.children.filter(o => o.userData.floor)], true)
-    .filter(h => h.object.userData.floor || (h.object.isMesh && h.object.userData.kind !== 'edges' && h.object.visible && visibleByTags(h.object, hid)));
-  const hit = hits[0];
-  if (picked) { picked.material = picked.userData.orig; picked = null; }
+  const hit = ray.intersectObjects([model, room.floor], true)
+    .find(h => h.object.userData.floor || (h.object.isMesh && h.object.userData.kind !== 'edges' && visibleByTags(h.object, hid)));
+  if (highlight) { scene.remove(highlight); highlight = null; invalidate(); }
   const p = $('pick');
   if (!hit) { p.style.display = 'none'; return; }
   if (hit.object.userData.floor) {
@@ -537,14 +483,15 @@ function clickAt(e) {
     if (mode === 'walk') goTo(...nearestFree(hit.point.x, hit.point.z));
     return;
   }
-  const o = hit.object; o.userData.orig = o.material;
-  o.material = o.material.clone(); o.material.emissive = new THREE.Color(0xe2571e); o.material.emissiveIntensity = 0.35; picked = o;
+  const o = hit.object;
+  highlight = new THREE.Mesh(o.geometry, HIGHLIGHT); highlight.matrixAutoUpdate = false; highlight.matrix.copy(o.matrixWorld);
+  scene.add(highlight); invalidate();
   const chain = []; for (let n = o; n && n !== model; n = n.parent) if (n.userData.definition) chain.push(n);
   const top = chain[0];
   const dims = new THREE.Box3().setFromObject(top || o).getSize(new THREE.Vector3());
   p.innerHTML = `<b>${esc(top ? (top.name || top.userData.definition) : 'Loose geometry')}</b>` +
     (top ? `Component: ${esc(top.userData.definition)}<br>Tag: ${esc(top.userData.layer)}<br>` : '') +
-    `Material: ${esc(o.userData.orig.name || 'Default')}<br>Size: ${Math.round(dims.x * 1000)} × ${Math.round(dims.z * 1000)} × ${Math.round(dims.y * 1000)} mm` +
+    `Material: ${esc(o.material.name || 'Default')}<br>Size: ${Math.round(dims.x * 1000)} × ${Math.round(dims.z * 1000)} × ${Math.round(dims.y * 1000)} mm` +
     (chain.length > 1 ? `<br>Inside: ${chain.slice(1, 4).map(n => esc(n.name || n.userData.definition)).join(' › ')}` : '');
   p.style.display = 'block';
 }
@@ -570,10 +517,12 @@ $('tEdges').onclick = e => { edgesOn = !edgesOn; e.currentTarget.setAttribute('a
 $('tCeil').onclick = e => { ceilingOn = !ceilingOn; e.currentTarget.setAttribute('aria-pressed', ceilingOn); applyCeiling(); };
 $('tXray').onclick = e => {
   xray = !xray; e.currentTarget.setAttribute('aria-pressed', xray);
-  model?.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) {
+  for (const m of new Set(merged?.children.filter(o => o.isMesh).map(o => o.material))) {
     m.userData.base ??= {t: m.transparent, o: m.opacity, d: m.depthWrite};
     const b = m.userData.base;
-    m.transparent = xray || b.t; m.opacity = xray ? Math.min(b.o, 0.25) : b.o; m.depthWrite = xray ? false : b.d; m.needsUpdate = true; } });
+    m.transparent = xray || b.t; m.opacity = xray ? Math.min(b.o, 0.25) : b.o; m.depthWrite = xray ? false : b.d; m.needsUpdate = true;
+  }
+  invalidate(true);
 };
 $('bPanel').onclick = e => {
   const on = document.body.classList.toggle('panel'); e.currentTarget.setAttribute('aria-pressed', on);
@@ -585,7 +534,7 @@ function setMode(m) {
   if (mode === 'walk') walkSaved = {x: pos.x, z: pos.z, yaw, pitch, fov: camera.fov};
   mode = m;
   document.body.classList.toggle('walk', m === 'walk');
-  scene.background.copy(m === 'walk' ? BG.walk : BG.overview);
+  scene.background = BG[m];
   $('mWalk').setAttribute('aria-pressed', m === 'walk'); $('mOver').setAttribute('aria-pressed', m !== 'walk');
   edgesOn = m !== 'walk'; $('tEdges').setAttribute('aria-pressed', edgesOn);
   applyVis(); syncChecks(); applyCeiling(); rebuildGrid();
@@ -618,7 +567,7 @@ function startWalk() {
     for (let k = 0; Math.hypot(pos.x - cx, pos.z - cz) < want && k < 200; k++) {
       const x = pos.x + dx * CELL, z = pos.z + dz * CELL;
       const i = Math.floor((x - grid.x0) / CELL), j = Math.floor((z - grid.z0) / CELL);
-      if (!roomBox.containsPoint(new THREE.Vector3(x, roomBox.min.y + 0.1, z)) || grid.dist[j * grid.nx + i] < RADIUS * 2 || enclosure(i, j) < 0.4) break;
+      if (!roomBox.containsPoint(new THREE.Vector3(x, roomBox.min.y + 0.1, z)) || grid.dist[j * grid.nx + i] * CELL < RADIUS * 2 || enclosure(i, j) < 0.4) break;
       pos.x = x; pos.z = z;
     }
     lookAtPoint(cx, cz);
@@ -641,26 +590,28 @@ function setHelp() {
 async function open(buf, name) {
   $('status').style.display = 'grid'; prog('Building the room');
   const gltf = await new GLTFLoader().parseAsync(buf, '');
-  if (model) scene.remove(model);
-  model = gltf.scene; scene.add(model);
-  const info = gltf.scene.userData || {};
-  hiddenTags.clear(); walkHidden.clear(); walkHidden.add('_csSwing');
-  if (info.look) applyLook(info.look);
+  // free the previous model's GPU memory (geometry, materials, textures)
+  if (highlight) { scene.remove(highlight); highlight = null; $('pick').style.display = 'none'; }
+  if (merged) { scene.remove(merged); LOOK.dispose(merged); LOOK.dispose(model); }
+  if (lights) scene.remove(lights.rig);
+  model = gltf.scene;
+  const info = model.userData || {};
+  // the look stored in the .glb by skp2glb.py (look.json); material finishes are standard glTF
+  look = LOOK.resolveLook(info.look);
+  LOOK.setupRenderer(THREE, renderer, look);
+  lights = LOOK.setupScene(THREE, renderer, scene, look, {RoomEnvironment, maxShadowMapSize: coarse ? 2048 : 4096});
+  scene.background = BG[mode];
+  LOOK.prepareModel(THREE, model, renderer, look, {fastGlass: true});
+  hiddenTags.clear(); walkHidden.clear(); look.hideTags.forEach(t => walkHidden.add(t));
   (info.layers || []).forEach(l => l.hidden && hiddenTags.add(l.name));
   const counts = {}; let tris = 0, parts = 0;
   model.traverse(o => {
     if (o.userData.layer !== undefined) counts[o.userData.layer] = (counts[o.userData.layer] || 0) + 1;
     if (o.userData.definition) parts++;
-    if (o.isMesh && o.userData.kind !== 'edges') {
-      o.castShadow = o.receiveShadow = true;
-      if (o.geometry.index) tris += o.geometry.index.count / 3;
-      for (const m of [].concat(o.material)) {
-        for (const k of ['map', 'normalMap', 'roughnessMap']) if (m[k]) m[k].anisotropy = renderer.capabilities.getMaxAnisotropy();
-        if (m.name === 'Default') m.color.set(0xefebe4);   // unpainted SketchUp faces read as painted plaster
-        if (m.transparent || m.transmission > 0) o.castShadow = false;
-      }
-    }
+    if (o.isMesh && o.userData.kind !== 'edges' && o.geometry.index) tris += o.geometry.index.count / 3;
   });
+  prog('Optimising the geometry');
+  merged = LOOK.mergeModel(THREE, model); scene.add(merged);
   buildTags(info, counts); buildScenes(info.scenes); applyVis();
   computeBox();
   // the room: walls if the model has them, else everything that is visible
@@ -688,10 +639,30 @@ addEventListener('drop', async e => {
   try { await open(await f.arrayBuffer(), f.name.replace(/\.glb$/i, '')); } catch (err) { prog('Could not open that file: ' + err.message); }
 });
 
-const clock = new THREE.Clock();
-renderer.setAnimationLoop(() => {
-  const dt = Math.min(clock.getDelta(), 0.05);
-  if (mode === 'walk' && model) { stepWalk(dt); drawMap(); } else controls.update();
+// Render loop. Nothing is drawn while the view is still. While moving, the resolution
+// drops if frames get slow and climbs back when they are fast; once the view settles,
+// one frame is drawn at full resolution so a still view is always sharp.
+const clock = new THREE.Clock(), lastView = new THREE.Matrix4(), lastProj = new THREE.Matrix4();
+let moveDpr = MAX_DPR, slow = 0, stillSince = 0;
+const setDpr = d => { if (Math.abs(renderer.getPixelRatio() - d) > 0.01) { renderer.setPixelRatio(d); resize(); } };
+renderer.setAnimationLoop(t => {
+  const dt = clock.getDelta();
+  if (mode === 'walk' && model) stepWalk(Math.min(dt, 0.05)); else controls.update();
+  camera.updateMatrixWorld();
+  const moving = !lastView.equals(camera.matrixWorld) || !lastProj.equals(camera.projectionMatrix);
+  if (moving) {
+    lastView.copy(camera.matrixWorld); lastProj.copy(camera.projectionMatrix);
+    if (!stillSince) {                        // judge the frame rate only over a run of moving frames
+      slow = Math.max(-60, Math.min(10, slow + (dt > 1 / 40 ? 1 : dt < 1 / 55 ? -1 : 0)));
+      if (slow >= 10 && moveDpr > 0.6) { moveDpr = Math.max(0.6, moveDpr * 0.8); slow = 0; }
+      else if (slow <= -60 && moveDpr < MAX_DPR) { moveDpr = Math.min(MAX_DPR, moveDpr * 1.15); slow = 0; }
+    }
+    stillSince = 0; setDpr(moveDpr); dirty = true;
+  } else if (!stillSince) stillSince = t;
+  else if (t - stillSince > 250 && renderer.getPixelRatio() < MAX_DPR) setDpr(MAX_DPR);
+  if (!dirty) return;
+  dirty = false;
+  if (mode === 'walk') drawMap();
   renderer.render(scene, camera);
 });
 

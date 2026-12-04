@@ -29,7 +29,6 @@ model.dat tags used here (see FORMAT.md for the full map)
 """
 import io
 import os
-import struct
 import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass, field

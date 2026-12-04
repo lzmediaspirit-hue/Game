@@ -57,6 +57,8 @@ On the sample file all 1,430 bounding boxes match.
 - Scroll to widen or narrow your view.
 - Door-swing marks and edge lines are hidden in this mode so the room looks finished.
 
+It stays smooth on large designs: the parts are merged into a few dozen meshes, nothing is redrawn while the view is still, and the resolution adapts while you move.
+
 **Overview.**
 
 - Orbit around the whole room, pan and zoom, with 3D, Front, Top and Side views and Fit.

@@ -28,7 +28,7 @@
     "background": "#e9e4dc",
     "hemi": {"sky": "#fffaf2", "ground": "#8c7f6c", "intensity": 0.55},
     "sun": {"color": "#fff2e0", "intensity": 2.6, "shadowMapSize": 4096, "shadowRadius": 3},
-    "downlights": {"color": "#ffe6c8", "intensity": 2.2, "spacing": 1.4},
+    "downlights": {"color": "#ffe6c8", "intensity": 2.2, "spacing": 1.4, "maxLights": 9},
     "hideTags": ["_csSwing"]
   }
 }

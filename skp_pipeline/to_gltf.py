@@ -23,16 +23,11 @@ try:
 except ImportError:  # fan triangulation fallback (no holes)
     earcut = None
 
+from look import apply_look, srgb_to_linear
 from skp_reader import FLAG_HIDDEN, FLAG_SOFT, FLAG_SMOOTH
 
 INCH = 0.0254
 DEFAULT_COLOR = (230, 230, 230)
-
-
-def _linear(c):
-    """8-bit sRGB channel -> linear, as glTF colour factors are linear."""
-    c /= 255.0
-    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
 
 
 def _axes(n):
@@ -96,7 +91,7 @@ class _Builder:
         return len(self.g['bufferViews']) - 1
 
     def _accessor(self, arr, kind, target=None, minmax=False):
-        ctype = {np.float32: 5126, np.uint32: 5125}[arr.dtype.type]
+        ctype = {np.float32: 5126, np.uint16: 5123, np.uint32: 5125}[arr.dtype.type]
         acc = {'bufferView': self._view(arr.tobytes(), target),
                'componentType': ctype, 'count': int(arr.shape[0]), 'type': kind}
         if minmax:
@@ -128,7 +123,7 @@ class _Builder:
             pbr['baseColorTexture'] = {'index': len(self.g['textures']) - 1}
             pbr['baseColorFactor'] = [1, 1, 1, alpha]
         else:
-            pbr['baseColorFactor'] = [_linear(c) for c in color] + [alpha]
+            pbr['baseColorFactor'] = [srgb_to_linear(c / 255) for c in color] + [alpha]
         if alpha < 0.999:
             g['alphaMode'] = 'BLEND'
         g['extras'] = {'skp_id': key, 'tex_size': list(mat.tex_size) if mat else None}
@@ -252,7 +247,8 @@ class _Builder:
                 base += len(pts)
             if not P:
                 continue
-            I = np.concatenate(I).astype(np.uint32).reshape(-1)
+            I = np.concatenate(I).reshape(-1)
+            I = I.astype(np.uint16 if base <= 0xFFFF else np.uint32)   # 16-bit indices halve the index data
             mesh = self._mesh(np.concatenate(P).astype(np.float32),
                               np.concatenate(N).astype(np.float32),
                               np.concatenate(UV).astype(np.float32) if textured else None,
@@ -351,7 +347,6 @@ def to_glb(model, include_edges=True, root=None, look=None):
     b = _Builder(model, include_edges)
     gltf, binary = b.build(root)
     if look is not None:
-        from look import apply_look
         b.stats['look'] = apply_look(gltf, look)
     js = json.dumps(gltf, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
     js += b' ' * (-len(js) % 4)
@@ -359,3 +354,9 @@ def to_glb(model, include_edges=True, root=None, look=None):
     out += struct.pack('<II', len(js), 0x4E4F534A) + js
     out += struct.pack('<II', len(binary), 0x004E4942) + binary
     return out, b.stats
+
+
+def read_glb(glb):
+    """Split a .glb into its JSON dict and binary chunk."""
+    jl = struct.unpack_from('<I', glb, 12)[0]
+    return json.loads(glb[20:20 + jl]), glb[20 + jl + 8:]

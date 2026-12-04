@@ -22,7 +22,7 @@ import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
-import {setupRenderer, setupScene, prepareModel, visibleBox, fitLights} from '../look.js';
+import {setupRenderer, setupScene, prepareModel, mergeModel, visibleBox, fitLights} from '../look.js';
 
 const renderer = new THREE.WebGLRenderer({antialias: true});
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -38,8 +38,9 @@ setupRenderer(THREE, renderer, look);
 const lights = setupScene(THREE, renderer, scene, look, {RoomEnvironment});
 prepareModel(THREE, gltf.scene, renderer, look);
 gltf.scene.traverse(o => { if (o.userData.kind === 'edges') o.visible = false; });
-scene.add(gltf.scene);
+scene.add(mergeModel(THREE, gltf.scene));            // one draw call per material instead of one per part
 
+renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true;   // nothing moves: draw shadows once
 const box = visibleBox(THREE, gltf.scene), c = box.getCenter(new THREE.Vector3());
 fitLights(THREE, lights, box);
 const ground = new THREE.Mesh(new THREE.CircleGeometry(40, 64), new THREE.MeshStandardMaterial({color: 0xd8d1c6, roughness: 0.95}));
@@ -47,8 +48,11 @@ ground.rotation.x = -Math.PI / 2; ground.position.set(c.x, box.min.y - 0.002, c.
 const r = box.getSize(new THREE.Vector3()).length();
 camera.position.set(c.x + r * 0.45, c.y + r * 0.5, c.z + r * 0.7); controls.target.copy(c); controls.update();
 
-addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
-renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+// draw only when the view changes
+const render = () => renderer.render(scene, camera);
+controls.addEventListener('change', render);
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); render(); });
+render();
 window.ready = true;
 </script>
 </body>

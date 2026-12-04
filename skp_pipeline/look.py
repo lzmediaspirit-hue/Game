@@ -29,10 +29,14 @@ def load_look(path=None):
     return look
 
 
+def srgb_to_linear(x):
+    """sRGB channel in 0..1 -> linear, as glTF colour factors are linear."""
+    return x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4
+
+
 def srgb_hex_to_linear(h):
     h = h.lstrip('#')
-    c = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
-    return [x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+    return [srgb_to_linear(int(h[i:i + 2], 16) / 255) for i in (0, 2, 4)]
 
 
 def rule_for(look, name):
@@ -88,7 +92,7 @@ def apply_look(gltf, look):
         m.setdefault('extras', {})['look'] = r['match']
     if used:
         gltf['extensionsUsed'] = sorted(used)
-    scene = {k: v for k, v in look.get('scene', {}).items()}
+    scene = dict(look.get('scene', {}))
     for s in gltf.get('scenes', []):
         s.setdefault('extras', {})['look'] = scene
     return report

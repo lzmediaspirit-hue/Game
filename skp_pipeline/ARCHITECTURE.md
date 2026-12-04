@@ -17,10 +17,10 @@ This pipeline opens SketchUp 2021+ `.skp` files without SketchUp, then converts 
 | `to_gltf.py` | Turns a `Model` into a binary glTF | ~350 lines |
 | `look.json` | The look: material finish rules and scene settings (lights, tone mapping) | |
 | `look.py` | Writes the look into the glTF as standard PBR values and extensions | ~100 lines |
-| `look.js` | Applies the look's scene settings in any three.js app | ~120 lines |
+| `look.js` | Applies the look in any three.js app: lights, environment, room, geometry merging | ~270 lines |
 | `skp2glb.py` | Command line: `.skp` to `.glb`, plus a self-contained `.html` | ~60 lines |
 | `verify.py` | Checks a conversion against the reference data SketchUp keeps in the file | ~140 lines |
-| `viewer.html` | three.js viewer with walk-inside and overview modes | ~600 lines |
+| `viewer.html` | three.js viewer with walk-inside and overview modes | ~690 lines |
 | `FORMAT.md` | The `.skp` file format as worked out from the data | |
 | `LOOK.md` | How textures, finishes and lighting are kept, and how to reuse them elsewhere | |
 | `examples/minimal_three.html` | The smallest three.js page that shows a model with its look | |
@@ -93,7 +93,7 @@ The full tag map is in `FORMAT.md`.
 
 **Look stage (`look.py`).** After the glTF is built, each material is matched against the rules in `look.json`. The matched finish is written as roughness, metalness, `KHR_materials_clearcoat` or transmission/IOR/volume, and the scene settings go into `scene.extras.look`. Textures pass through untouched. See `LOOK.md`.
 
-The output is a single GLB with images embedded. The sample file comes to 6.2 MB, with 65k unique and 199k placed triangles.
+The output is a single GLB with images embedded. Indices are 16-bit wherever a mesh has fewer than 65,536 vertices, which is almost always. The sample file comes to 5.9 MB, with 65k unique and 199k placed triangles.
 
 ---
 
@@ -138,9 +138,24 @@ The viewer reads the look stored in the `.glb` and applies it through `look.js`,
 - In walk mode, a grid of ceiling downlights (point lights) is added.
 - Faces with no SketchUp material are shown as warm plaster.
 
+### Performance
+A SketchUp file is thousands of small parts. Drawn as loaded, the shop fit-out took about 4,900 draw calls a frame and redrew its 4096 px shadow map every frame. The viewer now:
+
+| Technique | Effect |
+|---|---|
+| **Merged geometry** (`LOOK.mergeModel`) | One mesh per material and tag path, baked to world space. The shop draws in 95 calls instead of 4,877; the kitchen in 70. The loaded tree is kept, undrawn, for picking, tags and the floor plan. |
+| **Render on demand** | A frame is drawn only when the camera moves or something changes. A still view costs nothing. |
+| **Static shadows** | The shadow map is drawn once and redrawn only when the visible geometry changes. |
+| **Adaptive resolution** | While moving, the pixel ratio drops if frames are slow and climbs back when they are fast. When the view settles, one frame is drawn at full resolution. |
+| **Capped lights** | Every downlight keeps its glowing disc (one instanced draw), but at most 9 real point lights are placed, brighter and wider, so the room gets the same light. Hiding the ceiling dims them instead of removing them, so no shader is recompiled. |
+| **Cheap glass** | Glass is drawn as a reflective see-through sheet instead of with transmission, which re-renders the scene behind it. The `.glb` keeps real transmission for other tools. |
+| **Picking overlay** | The picked part is highlighted with an overlay mesh instead of a cloned material. |
+
+On the test machine's software renderer, a walking frame of the shop went from 3.3 s to 0.73 s and the kitchen from 1.07 s to 0.42 s; on a real GPU both run at the display rate.
+
 ### Room
 - The room's box comes from the wall components (definitions named `wall…`); if there are none, the whole model's box is used.
-- A procedural oak-plank floor (drawn on a canvas) is added, plus a ceiling at wall height, shown only in walk mode.
+- `LOOK.addRoom` adds a procedural oak-plank floor, a ceiling at wall height, and downlights; the ceiling and downlights show only in walk mode.
 
 ### Walking
 - **Floor plan:** every visible mesh's box between 0.12 m and 1.85 m above the floor is marked on a 5 cm grid. Walls are marked separately so the mini-map can draw them darker.
@@ -173,6 +188,9 @@ Walk mode hides edge lines and the `_csSwing` door-swing marks, so the room look
 | 1 | Transform 3×3 read column by column instead of row by row | 52 of 1,430 stored bounding boxes didn't match | Parts rotated the wrong way; panels and doors sticking out about 4 m |
 | 2 | Geometry nodes shared between parents | Checking which glTF nodes had several parents | 363 repeated parts (handles, legs, hinges) missing |
 | 3 | sRGB colours written as linear | Code review | Plain colours washed out |
+| 4 | Start position compared clearance in grid cells with a distance in metres | The shop design started 5 cm from a wall, where you could not move | Stuck at the start |
+| 5 | Showing or hiding the ceiling overwrote the look's fill-light strength | Code review | Lighting differed from `look.json` |
+| 6 | Opening another model kept the old one's geometry, materials and textures in GPU memory, and each click cloned a material | Code review | Memory grew with every file and click |
 
 ## 6. Known limits
 - **Older files:** SketchUp files from 2020 and earlier aren't supported.
