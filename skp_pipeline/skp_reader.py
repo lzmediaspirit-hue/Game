@@ -67,6 +67,8 @@ class Face:
     back_material: int = None
     layer: int = None
     flags: int = 0
+    edge_ids: list = field(default_factory=list)  # per loop, parallel to loops
+    vertex_ids: list = field(default_factory=list)  # per loop, parallel to loops
 
 
 @dataclass
@@ -75,6 +77,7 @@ class Edge:
     b: tuple
     layer: int = None
     flags: int = 0
+    id: int = None
 
 
 @dataclass
@@ -94,6 +97,7 @@ class Entities:
     faces: list = field(default_factory=list)
     edges: list = field(default_factory=list)
     instances: list = field(default_factory=list)
+    edge_flags: dict = field(default_factory=dict)   # edge id -> flags
 
 
 @dataclass
@@ -101,6 +105,7 @@ class Definition:
     name: str
     guid: str
     entities: Entities
+    bbox: tuple = None   # bounding box SketchUp stored: min xyz, max xyz (inches)
 
 
 @dataclass
@@ -217,34 +222,44 @@ def _parse_entities(ents):
             eid = base.get(0x5dc, 0x5de).int()
             a, b = e.get(0xbb9).int(), e.get(0xbba).int()
             edges[eid] = (a, b)
-            out.edges.append(Edge(verts[a], verts[b], _opt_int(base.get(0x7d2)),
-                                  _opt_int(base.get(0x7d3)) or 0))
+            flags = _opt_int(base.get(0x7d3)) or 0
+            out.edge_flags[eid] = flags
+            out.edges.append(Edge(verts[a], verts[b], _opt_int(base.get(0x7d2)), flags, eid))
 
     fs = ents.get(0x138b)
     if fs is not None:
         for f in fs.iter(0xdac):
             base = f.get(0x7d0)
             plane = f.get(0xdad).doubles()
-            loops = []
+            loops, eids, vids = [], [], []
             for lp in f.get(0xdae).iter(0x1194):
-                pts = []
+                pts, le, lv = [], [], []
                 for use in lp.get(0x1195).iter(0xfa0):
-                    a, b = edges[use.get(0xfa1).int()]
-                    pts.append(verts[b if use.get(0xfa2).int() else a])
+                    eid = use.get(0xfa1).int()
+                    a, b = edges[eid]
+                    v = b if use.get(0xfa2).int() else a
+                    pts.append(verts[v])
+                    le.append(eid)
+                    lv.append(v)
                 loops.append(pts)
+                eids.append(le)
+                vids.append(lv)
             out.faces.append(Face(loops, plane[:3],
                                   _opt_int(base.get(0x7d1)),
                                   _opt_int(f.get(0xdaf)),
                                   _opt_int(base.get(0x7d2)),
-                                  _opt_int(base.get(0x7d3)) or 0))
+                                  _opt_int(base.get(0x7d3)) or 0, eids, vids))
 
     def instance(node, is_group):
         base = node.get(0x7d0)
         m = node.get(0x1966).doubles()
         w = m[12] if len(m) > 12 and m[12] else 1.0
-        matrix = (m[0], m[1], m[2], 0.0,
-                  m[3], m[4], m[5], 0.0,
-                  m[6], m[7], m[8], 0.0,
+        # The 3x3 part is stored row by row (world = R @ local); verified
+        # against the stored bounding box of every definition. Output is
+        # column major, as glTF expects.
+        matrix = (m[0], m[3], m[6], 0.0,
+                  m[1], m[4], m[7], 0.0,
+                  m[2], m[5], m[8], 0.0,
                   m[9] / w, m[10] / w, m[11] / w, 1.0)
         name = node.get(0x1965)
         return Instance(node.get(0x1967).int(), matrix,
@@ -343,9 +358,10 @@ def load(path):
         ents = _parse_entities(d.get(0x1388))
         name = d.get(0x157e)
         guid = d.get(0x157d)
+        bb = d.get(0x1388, 0x13a0)
         definitions[ents.id] = Definition(name.str() if name is not None else '',
                                           guid.data.hex() if guid is not None else '',
-                                          ents)
+                                          ents, bb.doubles() if bb is not None else None)
 
     rootents = _parse_entities(doc.get(0x1f6, 0x1388))
     units = 'Millimeter' if b'Millimeter' in zf.read('meta/meta.dat') else 'Inches' \

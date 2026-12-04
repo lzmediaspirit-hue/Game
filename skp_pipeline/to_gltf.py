@@ -29,6 +29,12 @@ INCH = 0.0254
 DEFAULT_COLOR = (230, 230, 230)
 
 
+def _linear(c):
+    """8-bit sRGB channel -> linear, as glTF colour factors are linear."""
+    c /= 255.0
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
 def _axes(n):
     n = np.asarray(n, float)
     n = n / (np.linalg.norm(n) or 1.0)
@@ -73,8 +79,10 @@ class _Builder:
                   'images': [], 'textures': [], 'samplers': []}
         self.mat_index = {}
         self.mesh_cache = {}
+        self.normal_cache = {}
+        self.mesh_tris = {}
         self.tri_cache = {}
-        self.stats = {'triangles': 0, 'instances': 0}
+        self.stats = {'triangles': 0, 'placed_triangles': 0, 'instances': 0}
 
     # -- buffers ---------------------------------------------------------
     def _view(self, data, target=None):
@@ -120,7 +128,7 @@ class _Builder:
             pbr['baseColorTexture'] = {'index': len(self.g['textures']) - 1}
             pbr['baseColorFactor'] = [1, 1, 1, alpha]
         else:
-            pbr['baseColorFactor'] = [c / 255 for c in color] + [alpha]
+            pbr['baseColorFactor'] = [_linear(c) for c in color] + [alpha]
         if alpha < 0.999:
             g['alphaMode'] = 'BLEND'
         g['extras'] = {'skp_id': key, 'tex_size': list(mat.tex_size) if mat else None}
@@ -155,8 +163,57 @@ class _Builder:
         self.g['meshes'].append({'name': name, 'primitives': [prim]})
         return len(self.g['meshes']) - 1
 
-    def geometry_nodes(self, ents, inherited, name):
-        """Nodes (one per layer) holding the loose geometry of an entity list."""
+    def _smooth_normals(self, ents):
+        """Per-face vertex normals: faces joined by smooth edges share
+        area-weighted normals, as SketchUp shades them."""
+        key = ents.id
+        if key in self.normal_cache:
+            return self.normal_cache[key]
+        faces = [f for f in ents.faces if f.vertex_ids]
+        by_edge = {}
+        for i, f in enumerate(faces):
+            for loop in f.edge_ids:
+                for e in loop:
+                    if ents.edge_flags.get(e, 0) & FLAG_SMOOTH:
+                        by_edge.setdefault(e, []).append(i)
+        parent = list(range(len(faces)))
+
+        def find(i):
+            while parent[i] != i:
+                parent[i] = parent[parent[i]]
+                i = parent[i]
+            return i
+        for fs in by_edge.values():
+            for j in fs[1:]:
+                parent[find(j)] = find(fs[0])
+        acc = {}
+        for i, f in enumerate(faces):
+            n = np.asarray(_axes(f.normal)[0])
+            pts = np.asarray(f.loops[0], float)
+            area = 0.5 * np.linalg.norm(sum(np.cross(a, b) for a, b in zip(pts, np.roll(pts, -1, 0)))) \
+                if len(pts) > 2 else 0.0
+            g = find(i)
+            for loop in f.vertex_ids:
+                for v in loop:
+                    acc[(g, v)] = acc.get((g, v), 0) + n * max(area, 1e-9)
+        out = {}
+        for i, f in enumerate(faces):
+            g = find(i)
+            n0 = np.asarray(_axes(f.normal)[0])
+            ns = []
+            for loop in f.vertex_ids:
+                for v in loop:
+                    vn = acc[(g, v)]
+                    ln = np.linalg.norm(vn)
+                    vn = vn / ln if ln > 1e-12 else n0
+                    ns.append(vn if np.dot(vn, n0) > 0.2 else n0)  # keep hard creases
+            out[id(f)] = np.asarray(ns)
+        self.normal_cache[key] = out
+        return out
+
+    def _geometry_meshes(self, ents, inherited, name):
+        """Meshes (layer, mesh index, kind) for the loose geometry of an entity
+        list, built once per (definition, inherited material)."""
         key = (ents.id, inherited)
         if key in self.mesh_cache:
             return self.mesh_cache[key]
@@ -165,12 +222,15 @@ class _Builder:
             if f.flags & FLAG_HIDDEN:
                 continue
             mid = f.material if f.material in self.m.materials else inherited
+            if mid is None and f.back_material in self.m.materials:
+                mid = f.back_material
             mat = self.m.materials.get(mid)
             if mat is not None and mat.alpha <= 0.001:
                 continue
             groups.setdefault((f.layer, mid), []).append(f)
 
-        by_layer = {}
+        normals = self._smooth_normals(ents)
+        out = []
         for (layer, mid), faces in groups.items():
             mat = self.m.materials.get(mid)
             textured = bool(mat and mat.texture)
@@ -182,7 +242,9 @@ class _Builder:
                     continue
                 n, ax, ay = _axes(f.normal)
                 P.append(pts)
-                N.append(np.repeat(n[None], len(pts), 0))
+                vn = normals.get(id(f))
+                N.append(vn if vn is not None and len(vn) == len(pts)
+                         else np.repeat(n[None], len(pts), 0))
                 if textured:
                     sx, sy = mat.tex_size
                     UV.append(np.stack([pts @ ax / sx, -(pts @ ay) / sy], 1))
@@ -191,12 +253,13 @@ class _Builder:
             if not P:
                 continue
             I = np.concatenate(I).astype(np.uint32).reshape(-1)
-            self.stats['triangles'] += len(I) // 3
             mesh = self._mesh(np.concatenate(P).astype(np.float32),
                               np.concatenate(N).astype(np.float32),
                               np.concatenate(UV).astype(np.float32) if textured else None,
                               I, self.material(mid), name)
-            by_layer.setdefault(layer, []).append(mesh)
+            self.mesh_tris[mesh] = len(I) // 3
+            self.stats['triangles'] += len(I) // 3
+            out.append((layer, mesh, 'faces'))
 
         if self.include_edges:
             segs = {}
@@ -209,16 +272,19 @@ class _Builder:
                 prim = {'attributes': {'POSITION': self._accessor(pos, 'VEC3', 34962, True)},
                         'mode': 1, 'material': self._edge_material()}
                 self.g['meshes'].append({'name': name + ' edges', 'primitives': [prim]})
-                by_layer.setdefault(layer, []).append(len(self.g['meshes']) - 1)
+                out.append((layer, len(self.g['meshes']) - 1, 'edges'))
+        self.mesh_cache[key] = out
+        return out
 
+    def geometry_nodes(self, ents, inherited, name):
+        """Fresh nodes for one placement; the meshes they point at are shared
+        (a glTF node may have only one parent)."""
         nodes = []
-        for layer, meshes in by_layer.items():
-            for mesh in meshes:
-                is_edge = 'mode' in self.g['meshes'][mesh]['primitives'][0]
-                self.g['nodes'].append({'mesh': mesh, 'extras': {
-                    'layer': self._layer_name(layer), 'kind': 'edges' if is_edge else 'faces'}})
-                nodes.append(len(self.g['nodes']) - 1)
-        self.mesh_cache[key] = nodes
+        for layer, mesh, kind in self._geometry_meshes(ents, inherited, name):
+            self.g['nodes'].append({'mesh': mesh, 'extras': {
+                'layer': self._layer_name(layer), 'kind': kind}})
+            nodes.append(len(self.g['nodes']) - 1)
+            self.stats['placed_triangles'] += self.mesh_tris.get(mesh, 0)
         return nodes
 
     def _layer_name(self, lid):
@@ -257,8 +323,9 @@ class _Builder:
                 'eye': pt(sc.eye), 'target': pt(sc.target), 'up': pt(sc.up, 1.0),
                 'fov': sc.fov, 'perspective': sc.perspective}
 
-    def build(self):
-        kids = self.entities_node(self.m.root, None)
+    def build(self, root=None):
+        ents = self.m.definitions[root].entities if root is not None else self.m.root
+        kids = self.entities_node(ents, None)
         s = INCH
         self.g['nodes'].append({'name': 'SketchUp model', 'children': kids,
                                 'matrix': [s, 0, 0, 0, 0, 0, -s, 0, 0, s, 0, 0, 0, 0, 0, 1]})
@@ -278,9 +345,10 @@ class _Builder:
         return self.g, bytes(self.bin)
 
 
-def to_glb(model, include_edges=True):
+def to_glb(model, include_edges=True, root=None):
+    """root: optional definition id to export on its own (used for checks)."""
     b = _Builder(model, include_edges)
-    gltf, binary = b.build()
+    gltf, binary = b.build(root)
     js = json.dumps(gltf, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
     js += b' ' * (-len(js) % 4)
     out = struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(binary))

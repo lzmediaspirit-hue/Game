@@ -33,8 +33,8 @@ def main():
         f.write(glb)
     print('SketchUp %s: %d definitions, %d materials, %d tags' % (
         model.version, len(model.definitions), len(model.materials), len(model.layers)))
-    print('wrote %s (%.1f MB, %d triangles, %d placed instances)' % (
-        out, len(glb) / 1e6, stats['triangles'], stats['instances']))
+    print('wrote %s (%.1f MB, %d unique / %d placed triangles, %d placed instances)' % (
+        out, len(glb) / 1e6, stats['triangles'], stats['placed_triangles'], stats['instances']))
 
     if a.html:
         tpl = open(os.path.join(HERE, 'viewer.html'), encoding='utf-8').read()
