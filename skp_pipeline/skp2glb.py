@@ -39,6 +39,9 @@ def main():
     ap.add_argument('skp')
     ap.add_argument('-o', '--output', help='output .glb (default: next to input)')
     ap.add_argument('--html', help='also write a self-contained 3D viewer page')
+    ap.add_argument('--page', choices=['viewer', 'perspective'], default='viewer',
+                    help='page for --html: the full viewer (walk, overview, tags, scenes), or only the '
+                         'saved Perspective view with a doors switch')
     ap.add_argument('--no-edges', action='store_true', help='leave out edge lines')
     ap.add_argument('--look', help='look file: material finishes and lighting (default look.json)')
     ap.add_argument('--no-look', action='store_true', help='plain SketchUp materials, no finishes or lighting settings')
@@ -59,7 +62,7 @@ def main():
         print('look: %d materials given finishes' % len(stats.get('look', {})))
 
     if a.html:
-        tpl = open(os.path.join(HERE, 'viewer.html'), encoding='utf-8').read()
+        tpl = open(os.path.join(HERE, a.page + '.html'), encoding='utf-8').read()
         title = os.path.splitext(os.path.basename(a.skp))[0]
         tpl = tpl.replace("LOOK = await import('./look.js');", inline_module('look.js'))
         page = tpl.replace('/*GLB_BASE64*/""', '"%s"' % base64.b64encode(glb).decode()) \

@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SketchUp viewer</title>
+<style>
+/* One view of the design: the "Perspective" scene saved in the .skp, with a doors switch.
+   Same colours and type as viewer.html: warm plaster, graphite ink, one signal orange. */
+@import url('https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600&family=Inter:wght@400;500&display=swap');
+:root{color-scheme:light;--bg:#ece7df;--ink:#1e1f21;--mute:#6c6a66;--line:#dcd5ca;--acc:#e2571e;--glass:rgba(250,248,244,.92)}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;overflow:hidden}
+#stage{position:fixed;inset:0;touch-action:none}
+canvas{display:block;width:100%;height:100%;outline:none}
+.card{position:fixed;left:16px;top:16px;display:flex;align-items:center;gap:12px;padding:8px 8px 8px 14px;background:var(--glass);
+  border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 24px rgba(30,31,33,.08);backdrop-filter:blur(8px)}
+.card h1{margin:0;font:600 15px/1.2 'Inter Tight',Inter,sans-serif;max-width:40vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button{font:500 14px/1 Inter,sans-serif;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:7px;padding:9px 13px;cursor:pointer;min-height:38px}
+button:hover{border-color:var(--ink)}
+button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+#doors{display:inline-flex;align-items:center;gap:8px}
+#doors .sw{width:30px;height:18px;border-radius:9px;background:var(--line);position:relative;transition:background .15s}
+#doors .sw::after{content:'';position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:transform .15s}
+#doors[aria-pressed=true] .sw{background:var(--acc)}
+#doors[aria-pressed=true] .sw::after{transform:translateX(12px)}
+.hint{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);padding:7px 12px;background:var(--glass);border:1px solid var(--line);
+  border-radius:8px;font-size:13px;color:var(--mute);white-space:nowrap}
+#status{position:fixed;inset:0;display:grid;place-items:center;background:var(--bg);color:var(--mute);font-size:14px}
+@media (max-width:520px){.card{left:8px;right:8px;top:8px;flex-wrap:wrap}.card h1{max-width:100%;flex-basis:100%}.hint{display:none}}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div class="card">
+  <h1 id="title"></h1>
+  <button id="doors" aria-pressed="true" title="Show or hide the cabinet doors"><span class="sw" aria-hidden="true"></span>Doors</button>
+  <button id="reset" title="Back to the saved perspective">Reset view</button>
+</div>
+<div class="hint">Drag to turn · right-drag to pan · scroll or pinch to zoom</div>
+<div id="status"><span id="prog">Loading</span></div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="module">
+{
+const EMBEDDED = /*GLB_BASE64*/"";
+const $ = id => document.getElementById(id);
+const prog = t => { $('prog').textContent = t; };
+let THREE, GLTFLoader, OrbitControls, RoomEnvironment, LOOK;
+try {
+  THREE = await import('three');
+  LOOK = await import('./look.js');   // skp2glb.py --html replaces this line with look.js inlined as plain code
+  ({GLTFLoader} = await import('three/addons/loaders/GLTFLoader.js'));
+  ({OrbitControls} = await import('three/addons/controls/OrbitControls.js'));
+  ({RoomEnvironment} = await import('three/addons/environments/RoomEnvironment.js'));
+} catch (e) { prog('Could not load the 3D engine: ' + e.message); throw e; }
+
+const DOOR_TAGS = ['_csDoors'];      // Cabinet Sense puts every door (with its handle and swing marks) on this tag
+const coarse = matchMedia('(pointer: coarse)').matches;
+const stage = $('stage');
+const renderer = new THREE.WebGLRenderer({antialias: true, powerPreference: 'high-performance'});
+renderer.setPixelRatio(Math.min(devicePixelRatio, coarse ? 1.5 : 2));
+stage.append(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color().setStyle('#ece7df', THREE.SRGBColorSpace);
+const camera = new THREE.PerspectiveCamera(35, 1, 0.05, 500);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+
+let dirty = true;
+const invalidate = shadows => { dirty = true; if (shadows) renderer.shadowMap.needsUpdate = true; };
+const resize = () => { renderer.setSize(stage.clientWidth, stage.clientHeight, false); camera.aspect = stage.clientWidth / Math.max(stage.clientHeight, 1); camera.updateProjectionMatrix(); invalidate(); };
+new ResizeObserver(resize).observe(stage);
+controls.addEventListener('change', () => invalidate());
+renderer.setAnimationLoop(() => { controls.update(); if (dirty) { dirty = false; renderer.render(scene, camera); } });
+
+let model, merged, persp, doorsOn = true;
+const box = new THREE.Box3();
+function hiddenTags() {
+  const h = new Set(persp ? persp.hidden : (model.userData.layers || []).filter(l => l.hidden).map(l => l.name));
+  DOOR_TAGS.forEach(t => doorsOn ? h.delete(t) : h.add(t));
+  return h;
+}
+function applyVis() {
+  const h = hiddenTags();
+  for (const m of merged.children) m.visible = m.userData.kind !== 'edges' && !m.userData.tags.some(t => h.has(t));
+  invalidate(true);
+}
+function frame() {   // the saved camera's direction, framed on what is visible (saved positions go stale when a design moves)
+  const h = hiddenTags(); box.makeEmpty();
+  for (const m of merged.children) if (m.visible && m.userData.kind !== 'edges') { m.geometry.computeBoundingBox(); box.union(m.geometry.boundingBox.clone().applyMatrix4(m.matrixWorld)); }
+  const dir = persp?.eye && persp?.target ? new THREE.Vector3().fromArray(persp.eye).sub(new THREE.Vector3().fromArray(persp.target)) : new THREE.Vector3(1, 0.8, 1.2);
+  const c = box.getCenter(new THREE.Vector3()), r = box.getSize(new THREE.Vector3()).length() / 2;
+  const d = r / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 0.85;
+  camera.position.copy(c).addScaledVector(dir.normalize(), d);
+  camera.near = d / 500; camera.far = d * 20; camera.updateProjectionMatrix();
+  controls.target.copy(c); controls.update(); invalidate();
+}
+
+async function open(buf) {
+  prog('Building the model');
+  const gltf = await new GLTFLoader().parseAsync(buf, '');
+  model = gltf.scene;
+  const info = model.userData || {}, look = LOOK.resolveLook(info.look);
+  if (coarse) look.downlights = {...look.downlights, maxLights: Math.min(4, look.downlights.maxLights)};
+  LOOK.setupRenderer(THREE, renderer, look);
+  renderer.shadowMap.autoUpdate = false;
+  if (coarse) renderer.shadowMap.type = THREE.PCFShadowMap;
+  const lights = LOOK.setupScene(THREE, renderer, scene, look, {RoomEnvironment, maxShadowMapSize: coarse ? 2048 : 4096});
+  LOOK.prepareModel(THREE, model, renderer, look, {fastGlass: true, maxAnisotropy: coarse ? 4 : 16});
+  persp = (info.scenes || []).find(s => /perspective/i.test(s.name)) || null;
+  if (persp?.fov) camera.fov = persp.fov;
+  merged = LOOK.mergeModel(THREE, model); scene.add(merged);
+  applyVis();
+  // floor under the design (no ceiling: this is an outside view)
+  const roomBox = new THREE.Box3();
+  model.updateMatrixWorld(true);
+  model.traverse(o => {
+    if (!o.isMesh || o.userData.kind === 'edges') return;
+    for (let p = o; p && p !== model; p = p.parent) if (/^wall(#\d+)?$/i.test(p.userData.definition || '')) { roomBox.expandByObject(o); break; }
+  });
+  frame();
+  if (roomBox.isEmpty()) roomBox.copy(box);
+  roomBox.min.y = Math.min(roomBox.min.y, box.min.y); roomBox.max.y = Math.max(roomBox.max.y, box.max.y);
+  const room = LOOK.addRoom(THREE, renderer, scene, roomBox, look);
+  room.ceiling.visible = false;
+  LOOK.fitLights(THREE, lights, roomBox);
+  prog('Preparing the materials');
+  try { await renderer.compileAsync(scene, camera); } catch {}
+  invalidate(true);
+  $('status').style.display = 'none';
+  window.ready = true;
+}
+
+$('doors').onclick = e => { doorsOn = !doorsOn; e.currentTarget.setAttribute('aria-pressed', doorsOn); applyVis(); };
+$('reset').onclick = frame;
+$('title').textContent = document.title;
+
+try {
+  let buf;
+  if (EMBEDDED) { prog('Decoding the model'); buf = Uint8Array.from(atob(EMBEDDED), c => c.charCodeAt(0)).buffer; }
+  else { const res = await fetch('model.glb'); if (!res.ok) throw new Error('model.glb not found (' + res.status + ')'); buf = await res.arrayBuffer(); }
+  await open(buf);
+} catch (e) { prog(e.message); console.error(e); }
+}
+</script>
+</body>
+</html>
