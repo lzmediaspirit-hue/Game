@@ -71,14 +71,54 @@ let dirty = true;
 const invalidate = shadows => { dirty = true; if (shadows) renderer.shadowMap.needsUpdate = true; };
 const resize = () => { renderer.setSize(stage.clientWidth, stage.clientHeight, false); camera.aspect = stage.clientWidth / Math.max(stage.clientHeight, 1); camera.updateProjectionMatrix(); invalidate(); };
 new ResizeObserver(resize).observe(stage);
-controls.addEventListener('change', () => invalidate());
+controls.addEventListener('change', () => { invalidate(); if (merged && updateCut()) applyVis(); });
+function updateCut() {   // returns true when the set of cut-away walls changed
+  const next = new Set(), v = new THREE.Vector3();
+  for (const w of walls) if (v.copy(camera.position).sub(w.p).dot(w.n) < -0.05) next.add(w.tag);
+  if (next.size === cut.size && [...next].every(t => cut.has(t))) return false;
+  cut = next; return true;
+}
+function findWalls(roomBox) {
+  const c = roomBox.getCenter(new THREE.Vector3()), out = [];
+  model.traverse(o => {
+    if (!/^wall(#\d+)?$/i.test(o.userData.definition || '') || !o.userData.layer) return;
+    const b = new THREE.Box3().expandByObject(o), s = b.getSize(new THREE.Vector3()), m = b.getCenter(new THREE.Vector3());
+    const n = s.x < s.z ? new THREE.Vector3(Math.sign(c.x - m.x) || 1, 0, 0) : new THREE.Vector3(0, 0, Math.sign(c.z - m.z) || 1);
+    const half = (s.x < s.z ? s.x : s.z) / 2;
+    out.push({tag: o.userData.layer, n, p: m.addScaledVector(n, half)});   // p: a point on the wall's inner face
+  });
+  // cabinet runs on a tag of their own with no wall (e.g. a tall unit on the open side): cut them
+  // away like a wall on the nearest side of the room, at their inner face
+  const runs = new Map(), walled = new Set(out.map(w => w.tag));
+  const top = model.children.length === 1 ? model.children[0].children : model.children;   // the file's root node holds the cabinets
+  for (const o of top) {
+    const t = o.userData.layer;
+    if (!t || walled.has(t) || t.startsWith('_cs')) continue;
+    let cab = false; o.traverse(k => { if ((k.userData.layer || '').startsWith('_cs')) cab = true; });
+    if (!cab) continue;
+    (runs.get(t) || runs.set(t, new THREE.Box3()).get(t)).expandByObject(o);
+  }
+  for (const [tag, b] of runs) {
+    const m = b.getCenter(new THREE.Vector3());
+    const sides = [[m.x - roomBox.min.x, new THREE.Vector3(1, 0, 0), b.max], [roomBox.max.x - m.x, new THREE.Vector3(-1, 0, 0), b.min],
+                   [m.z - roomBox.min.z, new THREE.Vector3(0, 0, 1), b.max], [roomBox.max.z - m.z, new THREE.Vector3(0, 0, -1), b.min]];
+    const [, n, face] = sides.sort((u, v) => u[0] - v[0])[0];
+    out.push({tag, n, p: face.clone()});
+  }
+  return out;
+}
 renderer.setAnimationLoop(() => { controls.update(); if (dirty) { dirty = false; renderer.render(scene, camera); } });
 
 let model, merged, persp, doorsOn = true;
+// Cutaway: Cabinet Sense gives each cabinet the tag of the wall it stands against (wall#1 Public ...).
+// When the camera is behind a wall, that wall's tag is hidden, so the wall and the cabinets on it
+// stop blocking the view of the rest of the room.
+let walls = [], cut = new Set();
 const box = new THREE.Box3();
 function hiddenTags() {
   const h = new Set(persp ? persp.hidden : (model.userData.layers || []).filter(l => l.hidden).map(l => l.name));
   DOOR_TAGS.forEach(t => doorsOn ? h.delete(t) : h.add(t));
+  cut.forEach(t => h.add(t));
   return h;
 }
 function applyVis() {
@@ -87,8 +127,9 @@ function applyVis() {
   invalidate(true);
 }
 function frame() {   // the saved camera's direction, framed on what is visible (saved positions go stale when a design moves)
-  const h = hiddenTags(); box.makeEmpty();
-  for (const m of merged.children) if (m.visible && m.userData.kind !== 'edges') { m.geometry.computeBoundingBox(); box.union(m.geometry.boundingBox.clone().applyMatrix4(m.matrixWorld)); }
+  box.makeEmpty();
+  const h = hiddenTags(); cut.forEach(t => h.delete(t));   // frame the whole design, cut-away walls included
+  for (const m of merged.children) if (m.userData.kind !== 'edges' && !m.userData.tags.some(t => h.has(t))) { m.geometry.computeBoundingBox(); box.union(m.geometry.boundingBox.clone().applyMatrix4(m.matrixWorld)); }
   const dir = persp?.eye && persp?.target ? new THREE.Vector3().fromArray(persp.eye).sub(new THREE.Vector3().fromArray(persp.target)) : new THREE.Vector3(1, 0.8, 1.2);
   const c = box.getCenter(new THREE.Vector3()), r = box.getSize(new THREE.Vector3()).length() / 2;
   const d = r / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 0.85;
@@ -122,6 +163,7 @@ async function open(buf) {
   frame();
   if (roomBox.isEmpty()) roomBox.copy(box);
   roomBox.min.y = Math.min(roomBox.min.y, box.min.y); roomBox.max.y = Math.max(roomBox.max.y, box.max.y);
+  walls = findWalls(roomBox); updateCut(); applyVis();
   const room = LOOK.addRoom(THREE, renderer, scene, roomBox, look);
   room.ceiling.visible = false;
   LOOK.fitLights(THREE, lights, roomBox);
@@ -134,6 +176,7 @@ async function open(buf) {
 
 $('doors').onclick = e => { doorsOn = !doorsOn; e.currentTarget.setAttribute('aria-pressed', doorsOn); applyVis(); };
 $('reset').onclick = frame;
+window.cutaway = () => ({walls: walls.map(w => ({tag: w.tag, n: w.n.toArray(), p: w.p.toArray().map(v => +v.toFixed(2))})), cut: [...cut], camera: camera.position.toArray().map(v => +v.toFixed(2))});   // for checking
 $('title').textContent = document.title;
 
 try {
