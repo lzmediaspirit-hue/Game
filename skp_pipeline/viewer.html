@@ -181,6 +181,7 @@ function buildRoom() {
   if (room) { scene.remove(room.group); LOOK.dispose(room.group); }
   room = LOOK.addRoom(THREE, renderer, scene, roomBox, look);
   room.floor.userData.floor = true;
+  if (coarse) room.floor.material.clearcoat = 0;   // phones: the plain (much cheaper) shader
   room.lamps = room.downlights.children.filter(o => o.isLight);
   for (const l of room.lamps) l.userData.on = l.intensity;
   LOOK.fitLights(THREE, lights, roomBox);
@@ -708,12 +709,12 @@ async function open(buf, name) {
   const info = model.userData || {};
   // the look stored in the .glb by skp2glb.py (look.json); material finishes are standard glTF
   look = LOOK.resolveLook(info.look);
-  if (coarse) look.downlights = {...look.downlights, maxLights: Math.min(4, look.downlights.maxLights)};
+  if (coarse) look.downlights = {...look.downlights, maxLights: Math.min(3, look.downlights.maxLights)};
   LOOK.setupRenderer(THREE, renderer, look);
   if (coarse) renderer.shadowMap.type = THREE.PCFShadowMap;   // fewer shadow samples per pixel
   lights = LOOK.setupScene(THREE, renderer, scene, look, {RoomEnvironment, maxShadowMapSize: coarse ? 2048 : 4096});
   scene.background = BG[mode];
-  LOOK.prepareModel(THREE, model, renderer, look, {fastGlass: true, maxAnisotropy: coarse ? 4 : 16});
+  LOOK.prepareModel(THREE, model, renderer, look, {fastGlass: true, maxAnisotropy: coarse ? 4 : 16, lite: coarse});
   LOOK.paintWalls(THREE, model, look);
   LOOK.fitEndPanels(THREE, model);   // end panels drawn shallower than their cabinets: full depth
   LOOK.dressWindows(THREE, model);   // flat window placeholders: frame, sill and daylight glass

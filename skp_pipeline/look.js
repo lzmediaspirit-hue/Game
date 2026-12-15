@@ -86,6 +86,7 @@ export function setupScene(THREE, renderer, scene, look, opts = {}) {
 // opts.fastGlass: draw glass as see-through reflective sheets instead of with
 // transmission, which re-renders the whole scene behind it every frame.
 // opts.maxAnisotropy: cap texture filtering (it costs memory bandwidth on phones).
+// opts.lite: phones: drop the clear coat (the costliest part of the material shader).
 export function prepareModel(THREE, root, renderer, look, opts = {}) {
   const l = resolveLook(look), hide = new Set(l.hideTags);
   const aniso = Math.min(renderer.capabilities.getMaxAnisotropy(), opts.maxAnisotropy || Infinity);
@@ -105,6 +106,7 @@ export function prepareModel(THREE, root, renderer, look, opts = {}) {
       for (const k of ['map', 'normalMap', 'roughnessMap']) if (m[k]) m[k].anisotropy = aniso;
       // push faces a hair back in depth, so outlines drawn on them are not stippled through
       m.polygonOffset = true; m.polygonOffsetFactor = 1; m.polygonOffsetUnits = 1;
+      if (opts.lite && m.isMeshPhysicalMaterial) { m.clearcoat = 0; m.sheen = 0; }   // phones: no second (clear) coat to shade
       if (opts.fastGlass && m.transmission > 0) {
         m.opacity = 1 - 0.75 * m.transmission; m.transmission = 0; m.transparent = true; m.depthWrite = false;
       }

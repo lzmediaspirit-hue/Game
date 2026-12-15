@@ -59,7 +59,7 @@ body.land #turn{display:block}
 [dir=rtl] .seg button{border-left:0;border-right:1px solid var(--line)}[dir=rtl] .seg button:first-child{border-right:0}
 [dir=rtl] .toggle[aria-pressed=true] .sw::after{transform:translateX(12px)}
 button{touch-action:manipulation}
-@media (max-width:520px){.card,[dir=rtl] .card{left:8px;right:8px;top:8px;flex-wrap:wrap}.card h1{max-width:100%;flex-basis:100%}.hint{display:none}}
+@media (max-width:520px){.card,[dir=rtl] .card{left:8px;right:8px;top:8px;flex-wrap:wrap;gap:6px;padding:6px 8px}.card h1{font-size:14px}button{min-height:34px;padding:7px 10px;font-size:13px}.toggle{gap:6px}.card h1{max-width:100%;flex-basis:100%}.hint{display:none}}
 </style>
 </head>
 <body>
@@ -129,7 +129,8 @@ const coarse = matchMedia('(pointer: coarse)').matches;
 document.body.classList.toggle('coarse', coarse);
 const stage = $('stage');
 const renderer = new THREE.WebGLRenderer({antialias: true, powerPreference: 'high-performance'});
-renderer.setPixelRatio(Math.min(devicePixelRatio, coarse ? 1.5 : 2));
+const FULL_DPR = Math.min(devicePixelRatio, coarse ? 1.5 : 2);   // sharp still pictures
+renderer.setPixelRatio(FULL_DPR);
 stage.append(renderer.domElement);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color().setStyle('#ece7df', THREE.SRGBColorSpace);
@@ -141,22 +142,31 @@ let dirty = true;
 const invalidate = shadows => { dirty = true; if (shadows) renderer.shadowMap.needsUpdate = true; };
 const resize = () => {
   renderer.setSize(stage.clientWidth, stage.clientHeight, false);
-  if (composer) { composer.setPixelRatio(renderer.getPixelRatio()); composer.setSize(stage.clientWidth, stage.clientHeight); }
+  if (composer) { composer.setPixelRatio(FULL_DPR); composer.setSize(stage.clientWidth, stage.clientHeight); }
   camera.aspect = stage.clientWidth / Math.max(stage.clientHeight, 1); camera.updateProjectionMatrix(); invalidate();
 };
 // Ambient occlusion: the soft shadow where cabinets meet the floor, the wall and each other, which
 // makes the picture read as a real room. It costs a few extra passes, so it is drawn once the view
 // is still: while turning or walking the plain (fast) picture is shown.
-let composer = null, aoPass = null, aoDone = true, lastMove = 0;
-function draw(ao) {   // every frame goes through the same passes, so the picture does not change when the view settles
-  if (!composer) { renderer.render(scene, camera); return; }
+// Phones draw the plain picture while moving (one pass, at a resolution that drops when frames get
+// slow) and the full one only once the view is still. Computers draw every frame through the same passes.
+let composer = null, aoPass = null, aoDone = true, lastMove = 0, bgDirect = null, bgComposer = null;
+function draw(ao) {
+  const full = composer && (ao || !coarse);
+  if (bgDirect) scene.background = full ? bgComposer : bgDirect;   // the same colour on screen either way
+  if (!full) { renderer.render(scene, camera); return; }
   aoPass.enabled = ao; composer.render();
+}
+let moveDpr = coarse ? Math.min(FULL_DPR, 1) : FULL_DPR, slow = 0, wasMoving = false;
+function setDpr(d) {
+  if (Math.abs(renderer.getPixelRatio() - d) < 0.01) return;
+  renderer.setPixelRatio(d); renderer.setSize(stage.clientWidth, stage.clientHeight, false);
 }
 function setupAO() {
   try {
     const w = stage.clientWidth, h = stage.clientHeight;
     composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(w, h, {type: THREE.HalfFloatType, samples: 4}));
-    composer.setPixelRatio(renderer.getPixelRatio()); composer.setSize(w, h);
+    composer.setPixelRatio(FULL_DPR); composer.setSize(w, h);
     composer.addPass(new RenderPass(scene, camera));
     const ao = aoPass = new GTAOPass(scene, camera, w, h);
     ao.blendIntensity = 0.85;
@@ -168,12 +178,24 @@ function setupAO() {
 new ResizeObserver(resize).observe(stage);
 controls.addEventListener('change', () => { invalidate(); if (K && updateCut()) applyVis(); });
 const clock = new THREE.Clock();
+const AO_DELAY = coarse ? 450 : 220;   // ms of stillness before the full picture
 renderer.setAnimationLoop(() => {
-  const dt = Math.min(clock.getDelta(), 0.1);   // slow phones still walk at full speed
+  const raw = clock.getDelta(), dt = Math.min(raw, 0.1);   // slow phones still walk at full speed
   if (walking) stepWalk(dt); else controls.update();
   const t = performance.now();
-  if (dirty) { dirty = false; draw(false); lastMove = t; aoDone = false; }
-  else if (aoPass && !aoDone && t - lastMove > 220) { aoDone = true; draw(true); }
+  if (!dirty) wasMoving = false;
+  if (dirty) {
+    dirty = false;
+    if (coarse) {   // judge the frame rate over the moving frames, and trade resolution for smoothness
+      if (wasMoving) slow = Math.max(-40, Math.min(8, slow + (raw > 1 / 45 ? 1 : raw < 1 / 56 ? -1 : 0)));
+      if (slow >= 8 && moveDpr > 0.7) { moveDpr = Math.max(0.7, moveDpr * 0.85); slow = 0; }
+      else if (slow <= -40 && moveDpr < FULL_DPR) { moveDpr = Math.min(FULL_DPR, moveDpr * 1.1); slow = 0; }
+      setDpr(moveDpr);
+    }
+    draw(false); lastMove = t; aoDone = false; wasMoving = true;
+  } else if (!aoDone && t - lastMove > AO_DELAY) {
+    aoDone = true; setDpr(FULL_DPR); draw(!!aoPass);
+  }
 });
 
 let model, persp, look, lights, room = null, doorsOn = true, cutOn = true;
@@ -263,7 +285,9 @@ function frame() {   // the saved camera's direction, framed on the kitchen (sav
   for (const m of K.merged.children) if (m.userData.kind !== 'edges' && !m.userData.tags.some(t => h.has(t))) box.union(m.geometry.boundingBox.clone().applyMatrix4(m.matrixWorld));
   const dir = persp?.eye && persp?.target ? new THREE.Vector3().fromArray(persp.eye).sub(new THREE.Vector3().fromArray(persp.target)) : new THREE.Vector3(1, 0.8, 1.2);
   const c = box.getCenter(new THREE.Vector3()), r = box.getSize(new THREE.Vector3()).length() / 2;
-  const d = r / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 0.85;
+  // fit the kitchen across the narrower side of the screen (the width, on a phone held upright)
+  const vHalf = THREE.MathUtils.degToRad(camera.fov / 2), half = Math.min(vHalf, Math.atan(Math.tan(vHalf) * camera.aspect));
+  const d = r / Math.sin(half) * (camera.aspect < 1 ? 0.95 : 0.85);
   camera.position.copy(c).addScaledVector(dir.normalize(), d);
   camera.near = d / 500; camera.far = d * 20; camera.updateProjectionMatrix();
   controls.target.copy(c); controls.update();
@@ -276,6 +300,7 @@ function showKitchen(i) {
   if (room) { scene.remove(room.group); LOOK.dispose(room.group); }
   room = LOOK.addRoom(THREE, renderer, scene, K.roomBox, look);   // floor and lamps; no ceiling, this is an outside view
   room.ceiling.visible = walking;
+  if (coarse) room.floor.material.clearcoat = 0;   // phones: the plain (much cheaper) shader
   LOOK.fitLights(THREE, lights, K.roomBox);
   for (const b of $('kitchens').children) b.setAttribute('aria-pressed', +b.dataset.k === i);
   cut = new Set(); applyVis();
@@ -406,15 +431,15 @@ async function open(buf) {
   model = gltf.scene;
   const info = model.userData || {};
   look = LOOK.resolveLook(info.look);
-  if (coarse) look.downlights = {...look.downlights, maxLights: Math.min(4, look.downlights.maxLights)};
+  if (coarse) look.downlights = {...look.downlights, maxLights: Math.min(3, look.downlights.maxLights)};
   LOOK.setupRenderer(THREE, renderer, look);
   renderer.shadowMap.autoUpdate = false;
   if (coarse) renderer.shadowMap.type = THREE.PCFShadowMap;
   lights = LOOK.setupScene(THREE, renderer, scene, look, {RoomEnvironment, maxShadowMapSize: coarse ? 2048 : 4096});
   setupAO();
-  // the background is tone mapped with the picture: lift it so it still reads as the page's light plaster
-  if (composer && scene.background?.isColor) scene.background.multiplyScalar(1.3);
-  LOOK.prepareModel(THREE, model, renderer, look, {fastGlass: true, maxAnisotropy: coarse ? 4 : 16});
+  // the full picture tone maps the background with everything else: lift it there, so both read the same
+  if (scene.background?.isColor) { bgDirect = scene.background.clone(); bgComposer = bgDirect.clone().multiplyScalar(1.42); }
+  LOOK.prepareModel(THREE, model, renderer, look, {fastGlass: true, maxAnisotropy: coarse ? 4 : 16, lite: coarse});
   persp = (info.scenes || []).find(s => /perspective/i.test(s.name)) || null;
   if (persp?.fov) camera.fov = persp.fov;
   model.updateMatrixWorld(true);
@@ -455,7 +480,7 @@ $('cutaway').onclick = e => { cutOn = !cutOn; e.currentTarget.setAttribute('aria
 $('reset').onclick = frame;
 $('walk').onclick = () => setWalk(!walking);
 $('land').onclick = () => setLand(!document.body.classList.contains('land'));
-window.cutaway = () => ({kitchens: kitchens.length, backsplash: splash.map(h => new THREE.Box3().setFromObject(h).min.toArray().concat(new THREE.Box3().setFromObject(h).max.toArray()).map(v => +v.toFixed(3))), walls: K.walls.map(w => ({tag: w.tag, n: w.n.toArray(), p: w.p.toArray().map(v => +v.toFixed(2))})), walking, pos: pos.toArray().map(v => +v.toFixed(2)), cut: [...cut], camera: camera.position.toArray().map(v => +v.toFixed(2))});   // for checking
+window.cutaway = () => ({kitchens: kitchens.length, backsplash: splash.map(h => new THREE.Box3().setFromObject(h).min.toArray().concat(new THREE.Box3().setFromObject(h).max.toArray()).map(v => +v.toFixed(3))), walls: K.walls.map(w => ({tag: w.tag, n: w.n.toArray(), p: w.p.toArray().map(v => +v.toFixed(2))})), walking, calls: renderer.info.render.calls, tris: renderer.info.render.triangles, dpr: renderer.getPixelRatio(), pos: pos.toArray().map(v => +v.toFixed(2)), cut: [...cut], camera: camera.position.toArray().map(v => +v.toFixed(2))});   // for checking
 window.lookFrom = (eye, target) => { controls.target.fromArray(target); camera.position.fromArray(eye); controls.update(); invalidate(); };   // for checking
 $('title').textContent = document.title;
 
