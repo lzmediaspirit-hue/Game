@@ -715,6 +715,7 @@ async function open(buf, name) {
   scene.background = BG[mode];
   LOOK.prepareModel(THREE, model, renderer, look, {fastGlass: true, maxAnisotropy: coarse ? 4 : 16});
   LOOK.paintWalls(THREE, model, look);
+  LOOK.fitEndPanels(THREE, model);   // end panels drawn shallower than their cabinets: full depth
   LOOK.addBacksplash(THREE, model.children.length === 1 ? model.children[0] : model, look);   // 60 cm marble above the countertops
   hiddenTags.clear(); walkHidden.clear(); look.hideTags.forEach(t => walkHidden.add(t));
   (info.layers || []).forEach(l => l.hidden && hiddenTags.add(l.name));

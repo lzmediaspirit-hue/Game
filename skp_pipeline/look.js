@@ -202,6 +202,61 @@ export function paintWalls(THREE, root, look) {
   });
 }
 
+// End panels. A hand-drawn side panel (Cabinet Sense "Outer Panel", tag _csUserDrawn) is sometimes
+// left shallower than the cabinets it closes, so their sides and door edges show past it. Each standing
+// panel is stretched, in its own plane, to the full depth of the cabinets beside it (doors included).
+// Only its two outer edges move: a notch keeps its depth from the inner corner, so it still runs right
+// across an open niche and nowhere else. Never shrinks a panel, nor stretches one by more than 30 cm a
+// side. Call before mergeModel. Returns the number of panels changed.
+export function fitEndPanels(THREE, root) {
+  root.updateMatrixWorld(true);
+  const tagsOf = o => { const t = []; for (let p = o; p; p = p.parent) if (p.userData.layer) t.push(p.userData.layer); return t; };
+  const parts = [];
+  root.traverse(o => {
+    if (!o.isMesh || o.userData.kind === 'edges' || WALL_DEF.test(ownDef(o))) return;
+    const t = tagsOf(o);
+    if (t.includes('_csUserDrawn') || !t.some(x => x.startsWith('_cs')) || t.some(x => /^_cs(Decor|Swing)$/.test(x))) return;
+    const b = new THREE.Box3().setFromObject(o);
+    if (!b.isEmpty()) parts.push(b);
+  });
+  const panels = [];
+  root.traverse(o => { if (o.userData.layer === '_csUserDrawn' && !panels.some(p => isAncestor(p, o))) panels.push(o); });
+  let changed = 0;
+  const v = new THREE.Vector3(), inv = new THREE.Matrix4();
+  for (const node of panels) {
+    const pb = faceBox(THREE, node), s = pb.getSize(new THREE.Vector3());
+    const ax = s.x < s.z ? 'x' : 'z', along = ax === 'x' ? 'z' : 'x';
+    if (pb.isEmpty() || s[ax] > 0.04 || s.y < 0.5 || s[along] < 0.15) continue;   // standing panels only
+    const side = b => b.max[ax] >= pb.min[ax] - 0.03 && b.min[ax] <= pb.max[ax] + 0.03 &&
+      Math.min(b.max.y, pb.max.y) - Math.max(b.min.y, pb.min.y) > 0.1 && b.max[ax] - b.min[ax] < 2;
+    const near = parts.filter(side);
+    let lo = pb.min[along], hi = pb.max[along];
+    for (let k = 0; k < 8; k++) {   // grow over the parts that touch the panel's span, then over theirs
+      let a = lo, z = hi;
+      for (const b of near) if (b.min[along] < hi + 0.005 && b.max[along] > lo - 0.005) { a = Math.min(a, b.min[along]); z = Math.max(z, b.max[along]); }
+      a = Math.max(a, pb.min[along] - 0.3); z = Math.min(z, pb.max[along] + 0.3);
+      if (a === lo && z === hi) break;
+      lo = a; hi = z;
+    }
+    if (pb.min[along] - lo < 0.003 && hi - pb.max[along] < 0.003) continue;
+    node.traverse(m => {
+      if (!(m.isMesh || m.isLineSegments || m.isLine)) return;
+      const g = m.geometry = m.geometry.clone(), pos = g.attributes.position;   // the shape may be shared with other panels
+      inv.copy(m.matrixWorld).invert();
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
+        if (Math.abs(v[along] - pb.min[along]) < 0.002) v[along] = lo;
+        else if (Math.abs(v[along] - pb.max[along]) < 0.002) v[along] = hi;
+        else continue;
+        v.applyMatrix4(inv); pos.setXYZ(i, v.x, v.y, v.z);
+      }
+      pos.needsUpdate = true; g.computeBoundingBox(); g.computeBoundingSphere();
+    });
+    changed++;
+  }
+  return changed;
+}
+
 // Countertops. Cabinet Sense draws worktops as user-drawn panels (tag _csUserDrawn): flat slabs at
 // counter height on top of the base cabinets. Returns [{node, box, mesh}], mesh being its top surface's
 // material holder (the biggest face mesh that is not the plain "Default" edge banding).

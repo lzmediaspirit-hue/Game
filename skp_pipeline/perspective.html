@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>SketchUp viewer</title>
 <style>
 /* One view of the design: the "Perspective" scene saved in the .skp, with a doors switch,
@@ -35,6 +35,23 @@ button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .hint{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);padding:7px 12px;background:var(--glass);border:1px solid var(--line);
   border-radius:8px;font-size:13px;color:var(--mute);white-space:nowrap}
 #status{position:fixed;inset:0;display:grid;place-items:center;background:var(--bg);color:var(--mute);font-size:14px}
+#stick{position:fixed;left:24px;bottom:24px;width:128px;height:128px;border-radius:50%;background:var(--glass);border:1px solid var(--line);
+  display:none;touch-action:none;backdrop-filter:blur(8px)}
+#stick i{position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px;border-radius:50%;background:var(--ink);opacity:.35}
+body.walking.coarse #stick{display:block}
+body.walking #cutaway,body.walking #reset{display:none}
+#land{display:none}body.coarse #land{display:inline-flex}
+#turn{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);padding:14px 18px;background:var(--glass);border:1px solid var(--line);border-radius:10px;
+  font:600 15px 'Inter Tight',Inter,sans-serif;display:none}
+body.land #turn{display:block}
+@media (orientation:landscape) and (max-height:540px){
+  .card{top:max(8px,env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));right:auto;flex-wrap:nowrap;gap:6px;padding:4px}
+  .card h1{display:none}
+  button{min-height:32px;padding:6px 10px;font-size:13px}
+  #stick{left:max(24px,calc(env(safe-area-inset-left) + 12px));bottom:max(20px,env(safe-area-inset-bottom))}
+  .hint{display:none}
+  body.land #turn{display:none}
+}
 @media (max-width:520px){.card{left:8px;right:8px;top:8px;flex-wrap:wrap}.card h1{max-width:100%;flex-basis:100%}.hint{display:none}}
 </style>
 </head>
@@ -45,9 +62,13 @@ button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
   <div class="seg" id="kitchens" role="group" aria-label="Kitchen" hidden></div>
   <button id="doors" class="toggle" aria-pressed="true" title="Show or hide the cabinet doors"><span class="sw" aria-hidden="true"></span>Doors</button>
   <button id="cutaway" class="toggle" aria-pressed="true" title="Hide the walls, and the cabinets on them, that stand between you and the room"><span class="sw" aria-hidden="true"></span>Invisibility</button>
+  <button id="walk" class="toggle" aria-pressed="false" title="Walk inside the room at eye height"><span class="sw" aria-hidden="true"></span>Walk</button>
   <button id="reset" title="Back to the saved perspective">Reset view</button>
+  <button id="land" class="toggle" aria-pressed="false" title="Full screen, sideways, for a wider view"><span class="sw" aria-hidden="true"></span>Landscape</button>
 </div>
-<div class="hint">Drag to turn · right-drag to pan · scroll or pinch to zoom</div>
+<div class="hint" id="hint">Drag to turn · right-drag to pan · scroll or pinch to zoom</div>
+<div id="stick" aria-hidden="true"><i></i></div>
+<div id="turn" role="status">Turn your phone sideways</div>
 <div id="status"><span id="prog">Loading</span></div>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 <script type="module">
@@ -64,8 +85,9 @@ try {
   ({RoomEnvironment} = await import('three/addons/environments/RoomEnvironment.js'));
 } catch (e) { prog('Could not load the 3D engine: ' + e.message); throw e; }
 
-const DOOR_TAGS = ['_csDoors'];      // Cabinet Sense puts every door (with its handle and swing marks) on this tag
+const DOOR_TAGS = ['_csDoors', '_csDrawerFront'];   // Cabinet Sense: doors (with handles and swing marks), and drawer fronts
 const coarse = matchMedia('(pointer: coarse)').matches;
+document.body.classList.toggle('coarse', coarse);
 const stage = $('stage');
 const renderer = new THREE.WebGLRenderer({antialias: true, powerPreference: 'high-performance'});
 renderer.setPixelRatio(Math.min(devicePixelRatio, coarse ? 1.5 : 2));
@@ -81,7 +103,12 @@ const invalidate = shadows => { dirty = true; if (shadows) renderer.shadowMap.ne
 const resize = () => { renderer.setSize(stage.clientWidth, stage.clientHeight, false); camera.aspect = stage.clientWidth / Math.max(stage.clientHeight, 1); camera.updateProjectionMatrix(); invalidate(); };
 new ResizeObserver(resize).observe(stage);
 controls.addEventListener('change', () => { invalidate(); if (K && updateCut()) applyVis(); });
-renderer.setAnimationLoop(() => { controls.update(); if (dirty) { dirty = false; renderer.render(scene, camera); } });
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  if (walking) stepWalk(dt); else controls.update();
+  if (dirty) { dirty = false; renderer.render(scene, camera); }
+});
 
 let model, persp, look, lights, room = null, doorsOn = true, cutOn = true;
 // kitchens: a file can hold several designs side by side; each is drawn and framed on its own.
@@ -149,7 +176,7 @@ function findWalls(group, roomBox) {
 }
 function updateCut() {   // returns true when the set of cut-away tags changed
   const next = new Set(), v = new THREE.Vector3();
-  if (cutOn) for (const w of K.walls) if (v.copy(camera.position).sub(w.p).dot(w.n) < -0.05) next.add(w.tag);
+  if (cutOn && !walking) for (const w of K.walls) if (v.copy(camera.position).sub(w.p).dot(w.n) < -0.05) next.add(w.tag);
   if (next.size === cut.size && [...next].every(t => cut.has(t))) return false;
   cut = next; return true;
 }
@@ -182,11 +209,107 @@ function showKitchen(i) {
   K = kitchens[i]; scene.add(K.merged);
   if (room) { scene.remove(room.group); LOOK.dispose(room.group); }
   room = LOOK.addRoom(THREE, renderer, scene, K.roomBox, look);   // floor and lamps; no ceiling, this is an outside view
-  room.ceiling.visible = false;
+  room.ceiling.visible = walking;
   LOOK.fitLights(THREE, lights, K.roomBox);
   for (const b of $('kitchens').children) b.setAttribute('aria-pressed', +b.dataset.k === i);
-  cut = new Set(); applyVis(); frame();
+  cut = new Set(); applyVis();
+  if (walking) startWalk(); else frame();
 }
+
+// ---------- walking: eye height 1.6 m, joystick (phones) or W A S D / arrows, drag to look around
+const EYE = 1.6, RADIUS = 0.22, SPEED = 1.4;
+let walking = false, yaw = 0, pitch = 0, stickVec = [0, 0];
+const pos = new THREE.Vector3(), keys = new Set();
+function footprints(group, roomBox) {   // what stands on the floor, as floor-plan boxes
+  const area = (roomBox.max.x - roomBox.min.x) * (roomBox.max.z - roomBox.min.z), out = [];
+  for (const o of group.children) {
+    const b = solidBox(o);
+    if (b.isEmpty() || b.min.y > 1.7 || b.max.y < 0.2) continue;
+    if ((b.max.x - b.min.x) * (b.max.z - b.min.z) > area * 0.6) continue;   // a whole-room group, not furniture
+    out.push(b);
+  }
+  return out;
+}
+const blocked = (x, z) => K.foot.some(b => x > b.min.x - RADIUS && x < b.max.x + RADIUS && z > b.min.z - RADIUS && z < b.max.z + RADIUS) ||
+  x < K.roomBox.min.x - 1 || x > K.roomBox.max.x + 1 || z < K.roomBox.min.z - 1 || z > K.roomBox.max.z + 1;
+function clearance(x, z) { let d = Infinity; for (const b of K.foot) d = Math.min(d, Math.hypot(Math.max(b.min.x - x, 0, x - b.max.x), Math.max(b.min.z - z, 0, z - b.max.z))); return d; }
+function startWalk() {   // the most open spot on the floor, looking at the cabinets
+  const r = K.roomBox; let best = null, bd = -1;
+  for (let x = r.min.x + 0.3; x < r.max.x - 0.3; x += 0.1) for (let z = r.min.z + 0.3; z < r.max.z - 0.3; z += 0.1) {
+    if (blocked(x, z)) continue;
+    const d = clearance(x, z); if (d > bd) { bd = d; best = [x, z]; }
+  }
+  if (!best) best = [(r.min.x + r.max.x) / 2, (r.min.z + r.max.z) / 2];
+  pos.set(best[0], r.min.y + EYE, best[1]);
+  const c = new THREE.Vector3(); let n = 0;
+  for (const b of K.foot) { const m = b.getCenter(new THREE.Vector3()); if (m.distanceTo(new THREE.Vector3(pos.x, m.y, pos.z)) > 0.4) { c.add(m); n++; } }
+  if (n) { c.divideScalar(n); yaw = Math.atan2(-(c.x - pos.x), -(c.z - pos.z)); } else yaw = 0;
+  pitch = -0.12;
+  camera.fov = 65; camera.near = 0.05; camera.far = 200; camera.updateProjectionMatrix();
+  placeCamera();
+}
+function placeCamera() { camera.position.copy(pos); camera.rotation.set(pitch, yaw, 0, 'YXZ'); invalidate(); }
+function stepWalk(dt) {
+  let f = 0, r = 0;
+  if (keys.has('KeyW') || keys.has('ArrowUp')) f++; if (keys.has('KeyS') || keys.has('ArrowDown')) f--;
+  if (keys.has('KeyD') || keys.has('ArrowRight')) r++; if (keys.has('KeyA') || keys.has('ArrowLeft')) r--;
+  f -= stickVec[1]; r += stickVec[0];
+  const len = Math.hypot(f, r); if (len < 0.05) return;
+  if (len > 1) { f /= len; r /= len; }
+  const sp = SPEED * (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 2 : 1) * dt;
+  const dx = (-Math.sin(yaw) * f + Math.cos(yaw) * r) * sp, dz = (-Math.cos(yaw) * f - Math.sin(yaw) * r) * sp;
+  if (!blocked(pos.x + dx, pos.z)) pos.x += dx;   // slide along whatever is in the way
+  if (!blocked(pos.x, pos.z + dz)) pos.z += dz;
+  placeCamera();
+}
+function setWalk(on) {
+  walking = on; document.body.classList.toggle('walking', on); $('walk').setAttribute('aria-pressed', on);
+  controls.enabled = !on;
+  room.ceiling.visible = on;
+  $('hint').textContent = on ? (coarse ? 'Joystick to walk · drag to look around' : 'W A S D or arrows to walk · drag to look around · Shift to hurry')
+                             : 'Drag to turn · right-drag to pan · scroll or pinch to zoom';
+  if (on) { cut = new Set(); applyVis(); startWalk(); }
+  else { camera.fov = persp?.fov || 35; camera.rotation.set(0, 0, 0); camera.updateProjectionMatrix(); cut = new Set(); applyVis(); frame(); }
+}
+let look0 = null;
+renderer.domElement.addEventListener('pointerdown', e => { if (!walking) return; look0 = {id: e.pointerId, x: e.clientX, y: e.clientY}; renderer.domElement.setPointerCapture(e.pointerId); });
+renderer.domElement.addEventListener('pointermove', e => {
+  if (!walking || !look0 || e.pointerId !== look0.id) return;
+  const k = coarse ? 0.006 : 0.0045;
+  yaw -= (e.clientX - look0.x) * k; pitch = Math.max(-1.2, Math.min(1.2, pitch - (e.clientY - look0.y) * k));
+  look0.x = e.clientX; look0.y = e.clientY; placeCamera();
+});
+const endLook = e => { if (look0 && e.pointerId === look0.id) look0 = null; };
+renderer.domElement.addEventListener('pointerup', endLook); renderer.domElement.addEventListener('pointercancel', endLook);
+renderer.domElement.addEventListener('wheel', e => { if (!walking) return; camera.fov = Math.max(35, Math.min(90, camera.fov + e.deltaY * 0.03)); camera.updateProjectionMatrix(); invalidate(); }, {passive: true});
+addEventListener('keydown', e => { if (walking && !e.target.closest?.('input')) { keys.add(e.code); if (e.code.startsWith('Arrow')) e.preventDefault(); } });
+addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('blur', () => keys.clear());
+const stick = $('stick'), knob = stick.querySelector('i'); let stickId = null;
+function moveStick(e) {
+  const r = stick.getBoundingClientRect();
+  let dx = (e.clientX - r.left - r.width / 2) / (r.width / 2), dy = (e.clientY - r.top - r.height / 2) / (r.height / 2);
+  const l = Math.hypot(dx, dy); if (l > 1) { dx /= l; dy /= l; }
+  stickVec = [dx, dy]; knob.style.transform = `translate(${dx * 38}px,${dy * 38}px)`;
+}
+stick.addEventListener('pointerdown', e => { stickId = e.pointerId; stick.setPointerCapture(e.pointerId); moveStick(e); });
+stick.addEventListener('pointermove', e => { if (e.pointerId === stickId) moveStick(e); });
+const endStick = () => { stickId = null; stickVec = [0, 0]; knob.style.transform = ''; };
+stick.addEventListener('pointerup', endStick); stick.addEventListener('pointercancel', endStick);
+
+// Landscape: full screen and turned sideways (Android locks the orientation; an iPhone cannot, so a
+// note asks to turn the phone).
+async function setLand(on) {
+  document.body.classList.toggle('land', on); $('land').setAttribute('aria-pressed', on);
+  if (on) {
+    try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen?.({navigationUI: 'hide'}); } catch {}
+    try { await screen.orientation?.lock?.('landscape'); } catch {}
+  } else {
+    try { screen.orientation?.unlock?.(); } catch {}
+    try { if (document.fullscreenElement) await document.exitFullscreen(); } catch {}
+  }
+}
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && document.body.classList.contains('land')) setLand(false); });
 
 async function open(buf) {
   prog('Building the model');
@@ -205,6 +328,7 @@ async function open(buf) {
   model.updateMatrixWorld(true);
   const root = model.children.length === 1 ? model.children[0] : model;   // the file's root node holds the cabinets
   LOOK.paintWalls(THREE, model, look);
+  LOOK.fitEndPanels(THREE, root);                    // end panels drawn shallower than their cabinets: full depth
   const counters = LOOK.findCountertops(THREE, root);
   splash = LOOK.addBacksplash(THREE, root, look, counters);   // 60 cm marble on the wall above each countertop
   LOOK.keepCountertops(counters);                    // invisibility hides the wall and its cabinets, never the worktop
@@ -218,7 +342,7 @@ async function open(buf) {
     const all = solidBox(group);
     if (roomBox.isEmpty()) roomBox.copy(all);
     roomBox.min.y = Math.min(roomBox.min.y, all.min.y); roomBox.max.y = Math.max(roomBox.max.y, all.max.y);
-    kitchens.push({merged: LOOK.mergeModel(THREE, group), walls: findWalls(group, roomBox), roomBox});
+    kitchens.push({merged: LOOK.mergeModel(THREE, group), walls: findWalls(group, roomBox), roomBox, foot: footprints(group, roomBox)});
   }
   if (kitchens.length > 1) {
     $('kitchens').innerHTML = kitchens.map((_, i) => `<button data-k="${i}" aria-pressed="false">Kitchen ${i + 1}</button>`).join('');
@@ -236,7 +360,10 @@ $('kitchens').onclick = e => { const b = e.target.closest('button'); if (b) show
 $('doors').onclick = e => { doorsOn = !doorsOn; e.currentTarget.setAttribute('aria-pressed', doorsOn); applyVis(); };
 $('cutaway').onclick = e => { cutOn = !cutOn; e.currentTarget.setAttribute('aria-pressed', cutOn); updateCut(); applyVis(); };
 $('reset').onclick = frame;
-window.cutaway = () => ({kitchens: kitchens.length, backsplash: splash.map(h => new THREE.Box3().setFromObject(h).min.toArray().concat(new THREE.Box3().setFromObject(h).max.toArray()).map(v => +v.toFixed(3))), walls: K.walls.map(w => ({tag: w.tag, n: w.n.toArray(), p: w.p.toArray().map(v => +v.toFixed(2))})), cut: [...cut], camera: camera.position.toArray().map(v => +v.toFixed(2))});   // for checking
+$('walk').onclick = () => setWalk(!walking);
+$('land').onclick = () => setLand(!document.body.classList.contains('land'));
+window.cutaway = () => ({kitchens: kitchens.length, backsplash: splash.map(h => new THREE.Box3().setFromObject(h).min.toArray().concat(new THREE.Box3().setFromObject(h).max.toArray()).map(v => +v.toFixed(3))), walls: K.walls.map(w => ({tag: w.tag, n: w.n.toArray(), p: w.p.toArray().map(v => +v.toFixed(2))})), walking, pos: pos.toArray().map(v => +v.toFixed(2)), cut: [...cut], camera: camera.position.toArray().map(v => +v.toFixed(2))});   // for checking
+window.lookFrom = (eye, target) => { controls.target.fromArray(target); camera.position.fromArray(eye); controls.update(); invalidate(); };   // for checking
 $('title').textContent = document.title;
 
 try {
