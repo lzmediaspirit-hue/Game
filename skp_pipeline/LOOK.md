@@ -129,6 +129,13 @@ The `.skp` contains the cabinets and walls, but no floor finish, ceiling or ligh
 
 They aren't written into the `.glb`, so the file holds only what the designer drew. `addRoom` in `look.js` gives other three.js apps the same room.
 
+Both pages also add, when the model is opened (again not written into the `.glb`):
+- **Wall plaster** (`walls`, default `#d9d5cd`): each wall's own faces get one plaster colour, a shade darker and greyer than the white cabinet panels, so walls and cabinets read as different things. Windows and anything else set into a wall keep their materials. `paintWalls` in `look.js`.
+- **Backsplash** (`backsplash.height`, default 0.6 m; 0 turns it off): a panel on the wall above every countertop edge that meets a wall. It has the countertop's material, texture scale and thickness, and stands on it. Cabinet Sense countertops are user-drawn panels (tag `_csUserDrawn`): flat slabs between 0.7 and 1.1 m high. Under a window or a wall cabinet the panel is lowered to fit. Tall units, appliances and panels already standing on the counter cut it off. At a corner the second panel stops at the first. Each panel carries its wall's tag, so it hides with that wall. `findCountertops` and `addBacksplash` in `look.js`.
+- **Outlines** (`edges`, default `#34322f` at 45 %): thin graphite lines. Faces are pushed a hair back in depth (polygon offset), so the lines lie cleanly on them instead of breaking up.
+
+On the perspective page the countertops stay on screen when the invisibility switch cuts away their wall (`keepCountertops`).
+
 ## Checklist for using the pipeline somewhere else
 
 1. Convert with the look: `python3 skp2glb.py model.skp -o model.glb` (it uses `look.json` by default).

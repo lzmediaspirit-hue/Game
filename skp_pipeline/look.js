@@ -29,13 +29,16 @@ export const DEFAULT_LOOK = {
   sun: {color: '#fff8f0', intensity: 2.6, shadowMapSize: 4096, shadowRadius: 3},
   downlights: {color: '#fff6ee', intensity: 2.2, spacing: 1.4, maxLights: 9},
   hideTags: ['_csSwing'],
+  walls: {color: '#d9d5cd', roughness: 0.92},          // plaster, a shade apart from white cabinet panels
+  edges: {color: '#34322f', opacity: 0.45},             // outlines: thin graphite, not black
+  backsplash: {height: 0.6},                            // marble panel on the wall above each countertop (0: none)
 };
 
 // The look with every missing setting filled in from DEFAULT_LOOK.
 export function resolveLook(look) {
   if (look?._resolved) return look;
   const l = {...DEFAULT_LOOK, ...look, _resolved: true};
-  for (const k of ['hemi', 'sun', 'downlights']) l[k] = {...DEFAULT_LOOK[k], ...look?.[k]};
+  for (const k of ['hemi', 'sun', 'downlights', 'walls', 'edges', 'backsplash']) l[k] = {...DEFAULT_LOOK[k], ...look?.[k]};
   return l;
 }
 const srgb = (THREE, hex) => new THREE.Color().setStyle(hex, THREE.SRGBColorSpace);
@@ -90,11 +93,18 @@ export function prepareModel(THREE, root, renderer, look, opts = {}) {
   const done = new Set();
   root.traverse(o => {
     if (o.userData.layer !== undefined && hide.has(o.userData.layer)) o.visible = false;
+    if ((o.isLineSegments || o.isLine) && !done.has(o.material)) {   // outlines: soft graphite lines that sit on the faces
+      const m = o.material; done.add(m);
+      m.color = srgb(THREE, l.edges.color); m.transparent = l.edges.opacity < 1; m.opacity = l.edges.opacity;
+      m.depthWrite = false; m.toneMapped = false;
+    }
     if (!o.isMesh || o.userData.kind === 'edges') return;
     const mats = [].concat(o.material);
     for (const m of mats) {
       if (done.has(m)) continue; done.add(m);
       for (const k of ['map', 'normalMap', 'roughnessMap']) if (m[k]) m[k].anisotropy = aniso;
+      // push faces a hair back in depth, so outlines drawn on them are not stippled through
+      m.polygonOffset = true; m.polygonOffsetFactor = 1; m.polygonOffsetUnits = 1;
       if (opts.fastGlass && m.transmission > 0) {
         m.opacity = 1 - 0.75 * m.transmission; m.transmission = 0; m.transparent = true; m.depthWrite = false;
       }
@@ -116,7 +126,10 @@ export function mergeModel(THREE, root) {
   root.traverse(o => {
     if (!(o.isMesh || o.isLineSegments || o.isLine) || !o.geometry.attributes.position) return;
     const tags = [];
-    for (let p = o; p; p = p.parent) if (p.userData.layer !== undefined && !tags.includes(p.userData.layer)) tags.push(p.userData.layer);
+    for (let p = o; p; p = p.parent) {
+      if (p.userData.layer !== undefined && !tags.includes(p.userData.layer)) tags.push(p.userData.layer);
+      if (p.userData.tagRoot) break;   // tags above this node do not apply (see keepCountertops)
+    }
     const kind = o.userData.kind || (o.isMesh ? 'faces' : 'edges');
     const key = [o.material.uuid, kind, ...tags.sort()].join('\u0001');
     let g = groups.get(key);
@@ -161,6 +174,168 @@ export function mergeModel(THREE, root) {
   }
   out.matrixAutoUpdate = false;
   return out;
+}
+
+// ---------- walls, countertops and the backsplash
+
+const WALL_DEF = /^wall(#\d+)?$/i;
+const ownDef = o => { for (let p = o; p; p = p.parent) if (p.userData.definition) return p.userData.definition; return ''; };
+const faceBox = (THREE, o) => {   // world box of an object's faces (edge lines left out)
+  const b = new THREE.Box3();
+  o.updateWorldMatrix(true, true);
+  o.traverse(k => { if (k.isMesh && k.userData.kind !== 'edges') b.expandByObject(k); });
+  return b;
+};
+
+// The wall's own faces in one plaster colour (look.walls), a shade apart from the cabinets' white.
+// Windows, doors and anything else set into a wall keep their materials.
+export function paintWalls(THREE, root, look) {
+  const w = resolveLook(look).walls;
+  if (!w?.color) return;
+  const plaster = new THREE.MeshStandardMaterial({name: 'wall plaster', color: srgb(THREE, w.color), roughness: w.roughness ?? 0.92, metalness: 0,
+    polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1});
+  root.traverse(o => {
+    if (!o.isMesh || o.userData.kind === 'edges' || !WALL_DEF.test(ownDef(o))) return;
+    const m = o.material;
+    if (m.map || m.transparent || m.transmission > 0 || /moulding|skirting|פאנל/i.test(m.name)) return;
+    plaster.side = m.side; o.material = plaster;
+  });
+}
+
+// Countertops. Cabinet Sense draws worktops as user-drawn panels (tag _csUserDrawn): flat slabs at
+// counter height on top of the base cabinets. Returns [{node, box, mesh}], mesh being its top surface's
+// material holder (the biggest face mesh that is not the plain "Default" edge banding).
+export function findCountertops(THREE, root) {
+  const out = [];
+  root.traverse(o => {
+    if (o.userData.layer !== '_csUserDrawn' || out.some(c => c.node === o || o.parent && isAncestor(c.node, o))) return;
+    const b = faceBox(THREE, o), s = b.getSize(new THREE.Vector3());
+    if (b.isEmpty() || s.y > 0.06 || b.min.y < 0.7 || b.min.y > 1.1 || s.x * s.z < 0.04) return;
+    let best = null, area = 0;
+    o.traverse(k => {
+      if (!k.isMesh || k.userData.kind === 'edges') return;
+      const kb = new THREE.Box3().setFromObject(k), ks = kb.getSize(new THREE.Vector3()), a = ks.x * ks.z * (/^default$/i.test(k.material.name) ? 0.01 : 1);
+      if (a > area) { area = a; best = k; }
+    });
+    if (best) out.push({node: o, box: b, mesh: best});
+  });
+  return out;
+}
+const isAncestor = (a, o) => { for (let p = o.parent; p; p = p.parent) if (p === a) return true; return false; };
+
+// Keep countertops on screen when the wall (and the cabinets on it) is cut away: their tags stop at
+// the countertop itself, so the wall's tag above it no longer hides them. Call before mergeModel.
+export function keepCountertops(counters) { for (const c of counters) c.node.userData.tagRoot = true; }
+
+// A marble panel on the wall above each countertop edge that meets a wall: look.backsplash.height high
+// (60 cm), as thick as the countertop and in its material, standing on it. It stops short of anything
+// already there: under a window or a wall cabinet it is lowered to fit; tall units, appliances and
+// panels that stand on the counter (or below it) cut it off. Each panel is tagged like the wall it is
+// on, so it hides with that wall. Call before mergeModel. Returns the panels added.
+export function addBacksplash(THREE, root, look, counters = findCountertops(THREE, root)) {
+  const H = resolveLook(look).backsplash?.height ?? 0.6;
+  if (!H || !counters.length) return [];
+  root.updateMatrixWorld(true);
+  const walls = [], obstacles = [], skip = new Set(counters.map(c => c.node));
+  root.traverse(o => { if (WALL_DEF.test(o.userData.definition || '')) walls.push({o, box: faceBox(THREE, o), tag: o.userData.layer}); });
+  root.traverse(o => {
+    if (!o.isMesh || o.userData.kind === 'edges' || !o.visible || WALL_DEF.test(ownDef(o))) return;
+    for (let p = o; p; p = p.parent) if (skip.has(p)) return;
+    const b = new THREE.Box3().setFromObject(o);
+    if (!b.isEmpty()) obstacles.push(b);
+  });
+  const made = [], E = 0.004;
+  for (const c of counters) {
+    const b = c.box, top = b.max.y, t = Math.max(0.01, b.max.y - b.min.y);
+    for (const ax of ['x', 'z']) for (const side of [-1, 1]) {
+      const along = ax === 'x' ? 'z' : 'x', edge = side < 0 ? b.min[ax] : b.max[ax];
+      // a wall whose inner face is at this edge (within 6 cm) and that rises past the counter
+      const w = walls.find(w => {
+        const face = side < 0 ? w.box.max[ax] : w.box.min[ax];
+        const thin = w.box.max[ax] - w.box.min[ax] < w.box.max[along] - w.box.min[along];
+        return thin && Math.abs(face - edge) < 0.06 && w.box.max.y > top + 0.1 && w.box.min.y < top &&
+          w.box.min[along] < b.max[along] - 0.05 && w.box.max[along] > b.min[along] + 0.05 &&
+          (side < 0 ? w.box.min[ax] < edge : w.box.max[ax] > edge);
+      });
+      if (!w) continue;
+      const face = side < 0 ? w.box.max[ax] : w.box.min[ax];
+      const lo = Math.max(b.min[along], w.box.min[along]), hi = Math.min(b.max[along], w.box.max[along]);
+      const n0 = side < 0 ? face : face - t, n1 = n0 + t;   // the panel's slab across the wall's normal
+      // what stands in its way, as intervals along the run
+      const cuts = [];
+      for (const ob of obstacles) {
+        // across the wall: the panel's own slab, and the wall's thickness for windows set into it
+        const f0 = Math.min(n0, w.box.min[ax]), f1 = Math.max(n1, w.box.max[ax]);
+        if (ob.max[ax] <= f0 + E || ob.min[ax] >= f1 - E || ob.max.y <= top + E || ob.min.y >= top + H - E) continue;
+        if (ob.max[along] <= lo + E || ob.min[along] >= hi - E) continue;
+        cuts.push({a: ob.min[along], b: ob.max[along], cap: ob.min.y > top + 0.05 ? ob.min.y - top : 0});
+      }
+      const xs = [...new Set([lo, hi, ...cuts.flatMap(k => [k.a, k.b]).filter(v => v > lo && v < hi)])].sort((p, q) => p - q);
+      const segs = [];
+      for (let i = 0; i + 1 < xs.length; i++) {
+        const a = xs[i], z = xs[i + 1], m = (a + z) / 2;
+        if (z - a < 0.01) continue;
+        let h = H;
+        for (const k of cuts) if (k.a < m && k.b > m) h = Math.min(h, k.cap);
+        if (h < 0.03) continue;
+        const last = segs[segs.length - 1];
+        if (last && Math.abs(last.b - a) < 1e-4 && Math.abs(last.h - h) < 1e-4) last.b = z; else segs.push({a, b: z, h});
+      }
+      for (const s of segs) {
+        const box = new THREE.Box3();
+        box.min[ax] = n0; box.max[ax] = n1; box.min[along] = s.a; box.max[along] = s.b; box.min.y = top; box.max.y = top + s.h;
+        const mesh = slabMesh(THREE, box, c.mesh);
+        const holder = new THREE.Group(); holder.name = 'Backsplash';
+        holder.userData = {layer: w.tag, definition: 'Backsplash'};
+        holder.add(mesh); root.add(holder);
+        obstacles.push(box.clone());   // corners: the next panel stops at this one
+        made.push(holder);
+      }
+    }
+  }
+  // the root may carry a transform (SketchUp's inches-to-metres); the boxes above are in world space
+  const inv = root.matrixWorld.clone().invert();
+  for (const h of made) { h.applyMatrix4(inv); h.updateMatrixWorld(true); }
+  return made;
+}
+
+// A box in world space with the countertop's material, its texture at the same scale
+// (texture repeats per metre measured on the countertop itself) and an outline.
+function slabMesh(THREE, box, src) {
+  const s = box.getSize(new THREE.Vector3()), geo = new THREE.BoxGeometry(s.x, s.y, s.z);
+  const per = uvPerMetre(THREE, src), pos = geo.attributes.position, nor = geo.attributes.normal, uv = geo.attributes.uv;
+  const c = box.getCenter(new THREE.Vector3());
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i) + c.x, y = pos.getY(i) + c.y, z = pos.getZ(i) + c.z;
+    const nx = Math.abs(nor.getX(i)), ny = Math.abs(nor.getY(i));
+    const [u, v] = nx > 0.5 ? [z, y] : ny > 0.5 ? [x, z] : [x, y];
+    uv.setXY(i, u * per, v * per);
+  }
+  geo.translate(c.x, c.y, c.z);
+  const mesh = new THREE.Mesh(geo, src.material);
+  mesh.name = 'Backsplash'; mesh.castShadow = true; mesh.receiveShadow = true;
+  const lines = new THREE.LineSegments(new THREE.EdgesGeometry(geo), edgeMaterial(THREE, src));
+  lines.userData.kind = 'edges';
+  const g = new THREE.Group(); g.add(mesh, lines);
+  return g;
+}
+function edgeMaterial(THREE, src) {   // the model's own outline material, if it has one
+  let m = null;
+  for (let p = src; p && !m; p = p.parent) p.traverse(k => { if (!m && (k.isLineSegments || k.isLine)) m = k.material; });
+  return m || new THREE.LineBasicMaterial({color: 0x34322f, transparent: true, opacity: 0.45});
+}
+function uvPerMetre(THREE, mesh) {   // median texture repeats per metre over the mesh's triangle edges
+  const g = mesh.geometry, p = g.attributes.position, uv = g.attributes.uv;
+  if (!uv) return 1;
+  const s = new THREE.Vector3().setFromMatrixScale(mesh.matrixWorld), r = [], a = new THREE.Vector3(), b = new THREE.Vector3();
+  const n = Math.min(p.count, 3000);
+  for (let i = 0; i + 1 < n; i++) {
+    a.fromBufferAttribute(p, i).multiply(s); b.fromBufferAttribute(p, i + 1).multiply(s);
+    const d = a.distanceTo(b), du = Math.hypot(uv.getX(i) - uv.getX(i + 1), uv.getY(i) - uv.getY(i + 1));
+    if (d > 0.02 && du > 1e-6) r.push(du / d);
+  }
+  r.sort((x, y) => x - y);
+  return r.length ? r[r.length >> 1] : 1;
 }
 
 // Bounding box of what is actually shown (hidden tags and edge lines left out).

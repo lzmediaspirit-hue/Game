@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>SketchUp viewer</title>
 <style>
 /* VOICE: a showroom walk-through, calm and exact, like standing in the finished room.
@@ -70,6 +70,24 @@ body:not(.walk) #map{display:none}
   body.walk #help{bottom:160px}
   #bar .name{display:none}
 }
+#bLand{display:none}body.coarse #bLand{display:inline-block}
+#turn{left:50%;top:50%;transform:translate(-50%,-50%);padding:14px 18px;font:600 15px 'Inter Tight',sans-serif;display:none}
+body.land #turn{display:block}
+/* landscape on a phone: a full-screen walk, joystick under the left thumb, the right half of the
+   screen to look around, the controls shrunk to one small row at the top */
+@media(orientation:landscape) and (max-height:540px){
+  body.panel{grid-template-columns:minmax(0,1fr) 280px;grid-template-rows:1fr}
+  #rail{border-top:0;border-left:1px solid var(--line)}
+  #bar{top:max(8px,env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));padding:4px;gap:4px}
+  #bar button,.seg button{min-height:32px;padding:0 9px}
+  #bar .name{display:none}
+  #map{top:max(8px,env(safe-area-inset-top));bottom:auto;right:max(8px,env(safe-area-inset-right));width:112px;padding:4px}
+  #map canvas{width:104px;height:104px}#map small{display:none}
+  #stick{left:max(24px,calc(env(safe-area-inset-left) + 12px));bottom:max(20px,env(safe-area-inset-bottom));width:132px;height:132px}
+  body.walk.coarse #help{bottom:12px;left:auto;right:max(12px,env(safe-area-inset-right));transform:none;max-width:50%}
+  body.land #turn{display:none}
+  #pick{left:auto;right:12px;bottom:12px}
+}
 @media(prefers-reduced-motion:reduce){#help{transition:none}}
 </style>
 </head>
@@ -83,11 +101,13 @@ body:not(.walk) #map{display:none}
       <button id="mOver" aria-pressed="false">Overview</button>
     </div>
     <button id="bPanel" aria-pressed="false" title="Tags, scenes and details">Panel</button>
+    <button id="bLand" aria-pressed="false" title="Full screen, sideways: walk with the joystick on the left, look around with the right thumb">Landscape</button>
   </div>
   <div id="map" class="float"><canvas id="mapc" width="352" height="352" aria-label="Floor plan: click to walk there"></canvas><small>Plan view: click to walk there</small></div>
   <div id="help" class="float"></div>
   <div id="pick" class="float"></div>
   <div id="stick" class="float" aria-hidden="true"><i></i></div>
+  <div id="turn" class="float" role="status">Turn your phone sideways</div>
   <div id="drop">Drop a .glb file to open it</div>
 </div>
 <aside id="rail" aria-label="Model panel">
@@ -596,6 +616,23 @@ $('tXray').onclick = e => {
   }
   invalidate(true);
 };
+// Landscape: full screen, turned sideways (Android locks the orientation; on an iPhone, which
+// cannot, a note asks to turn the phone), in walk mode with the joystick on the left.
+async function setLand(on) {
+  document.body.classList.toggle('land', on); $('bLand').setAttribute('aria-pressed', on);
+  if (on) {
+    if (mode !== 'walk') setMode('walk');
+    if (document.body.classList.contains('panel')) $('bPanel').click();
+    try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen?.({navigationUI: 'hide'}); } catch {}
+    try { await screen.orientation?.lock?.('landscape'); } catch {}
+  } else {
+    try { screen.orientation?.unlock?.(); } catch {}
+    try { if (document.fullscreenElement) await document.exitFullscreen(); } catch {}
+  }
+  requestAnimationFrame(resize);
+}
+$('bLand').onclick = () => setLand(!document.body.classList.contains('land'));
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && document.body.classList.contains('land')) setLand(false); });
 $('bPanel').onclick = e => {
   const on = document.body.classList.toggle('panel'); e.currentTarget.setAttribute('aria-pressed', on);
   requestAnimationFrame(resize);
@@ -677,6 +714,8 @@ async function open(buf, name) {
   lights = LOOK.setupScene(THREE, renderer, scene, look, {RoomEnvironment, maxShadowMapSize: coarse ? 2048 : 4096});
   scene.background = BG[mode];
   LOOK.prepareModel(THREE, model, renderer, look, {fastGlass: true, maxAnisotropy: coarse ? 4 : 16});
+  LOOK.paintWalls(THREE, model, look);
+  LOOK.addBacksplash(THREE, model.children.length === 1 ? model.children[0] : model, look);   // 60 cm marble above the countertops
   hiddenTags.clear(); walkHidden.clear(); look.hideTags.forEach(t => walkHidden.add(t));
   (info.layers || []).forEach(l => l.hidden && hiddenTags.add(l.name));
   const counts = {}; let tris = 0, parts = 0;

@@ -86,7 +86,7 @@ renderer.setAnimationLoop(() => { controls.update(); if (dirty) { dirty = false;
 let model, persp, look, lights, room = null, doorsOn = true, cutOn = true;
 // kitchens: a file can hold several designs side by side; each is drawn and framed on its own.
 // K: the one on screen {merged, walls, roomBox}
-let kitchens = [], K = null, cut = new Set();
+let kitchens = [], K = null, cut = new Set(), splash = [];
 const box = new THREE.Box3();
 const isWallDef = o => /^wall(#\d+)?$/i.test(o.userData.definition || '');
 function solidBox(o) {   // world box of an object's faces (edge lines left out)
@@ -204,6 +204,10 @@ async function open(buf) {
   if (persp?.fov) camera.fov = persp.fov;
   model.updateMatrixWorld(true);
   const root = model.children.length === 1 ? model.children[0] : model;   // the file's root node holds the cabinets
+  LOOK.paintWalls(THREE, model, look);
+  const counters = LOOK.findCountertops(THREE, root);
+  splash = LOOK.addBacksplash(THREE, root, look, counters);   // 60 cm marble on the wall above each countertop
+  LOOK.keepCountertops(counters);                    // invisibility hides the wall and its cabinets, never the worktop
   prog('Optimising the geometry');
   for (const objs of splitKitchens([...root.children])) {
     const group = new THREE.Group(); root.add(group);
@@ -232,7 +236,7 @@ $('kitchens').onclick = e => { const b = e.target.closest('button'); if (b) show
 $('doors').onclick = e => { doorsOn = !doorsOn; e.currentTarget.setAttribute('aria-pressed', doorsOn); applyVis(); };
 $('cutaway').onclick = e => { cutOn = !cutOn; e.currentTarget.setAttribute('aria-pressed', cutOn); updateCut(); applyVis(); };
 $('reset').onclick = frame;
-window.cutaway = () => ({kitchens: kitchens.length, walls: K.walls.map(w => ({tag: w.tag, n: w.n.toArray(), p: w.p.toArray().map(v => +v.toFixed(2))})), cut: [...cut], camera: camera.position.toArray().map(v => +v.toFixed(2))});   // for checking
+window.cutaway = () => ({kitchens: kitchens.length, backsplash: splash.map(h => new THREE.Box3().setFromObject(h).min.toArray().concat(new THREE.Box3().setFromObject(h).max.toArray()).map(v => +v.toFixed(3))), walls: K.walls.map(w => ({tag: w.tag, n: w.n.toArray(), p: w.p.toArray().map(v => +v.toFixed(2))})), cut: [...cut], camera: camera.position.toArray().map(v => +v.toFixed(2))});   // for checking
 $('title').textContent = document.title;
 
 try {
