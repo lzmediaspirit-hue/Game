@@ -38,12 +38,12 @@ button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 #stick{position:fixed;left:24px;bottom:24px;width:128px;height:128px;border-radius:50%;background:var(--glass);border:1px solid var(--line);
   display:none;touch-action:none;backdrop-filter:blur(8px)}
 #stick i{position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px;border-radius:50%;background:var(--ink);opacity:.35}
-body.coarse #stick{display:block}
+#stick{display:block}
 body.walking #cutaway,body.walking #reset{display:none}
-#land{display:none}body.coarse #land{display:inline-flex}
+#land{display:inline-flex}
 #turn{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);padding:14px 18px;background:var(--glass);border:1px solid var(--line);border-radius:10px;
   font:600 15px 'Inter Tight',Inter,sans-serif;display:none}
-body.land #turn{display:block}
+body.land.coarse #turn{display:block}
 @media (orientation:landscape) and (max-height:540px){
   .card{top:max(8px,env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));right:auto;flex-wrap:nowrap;gap:6px;padding:4px}
   .card h1{display:none}
@@ -89,17 +89,17 @@ const TEXT = {
     doors: 'Doors', doorsTip: 'Show or hide the cabinet doors and drawer fronts',
     cut: 'Invisibility', cutTip: 'Hide the walls, and the cabinets on them, that stand between you and the room',
     walk: 'Walk', walkTip: 'Walk inside the room at eye height', reset: 'Reset view', resetTip: 'Back to the saved perspective',
-    land: 'Landscape', landTip: 'Full screen, sideways, for a wider view', turn: 'Turn your phone sideways',
-    hintOrbit: 'Drag to turn · right-drag to pan · scroll or pinch to zoom · W A S D to move', hintOrbitTouch: 'Joystick to move · drag to turn · pinch to zoom', hintWalkTouch: 'Joystick to walk · drag to look around',
-    hintWalkKeys: 'W A S D or arrows to walk · drag to look around · Shift to hurry', noModel: 'model.glb not found'},
+    land: 'Landscape', landTip: 'Full screen, sideways, for a wider view', full: 'Full screen', fullTip: 'Fill the whole screen (Esc to leave)', turn: 'Turn your phone sideways',
+    hintOrbit: 'Drag to turn · right-drag to pan · scroll to zoom · joystick or W A S D to move', hintOrbitTouch: 'Joystick to move · drag to turn · pinch to zoom', hintWalkTouch: 'Joystick to walk · drag to look around',
+    hintWalkKeys: 'Joystick, W A S D or arrows to walk · drag to look around · Shift to hurry', noModel: 'model.glb not found'},
   he: {loading: 'טוען', engine: 'לא ניתן לטעון את מנוע התלת־ממד: ', decoding: 'פותח את הדגם', building: 'בונה את הדגם',
     optimising: 'מכין את הגאומטריה', materials: 'מכין את החומרים', kitchen: 'מטבח',
     doors: 'דלתות', doorsTip: 'הצגה או הסתרה של דלתות הארונות וחזיתות המגירות',
     cut: 'שקיפות', cutTip: 'הסתרת הקירות, והארונות שעליהם, שעומדים בינך לבין החדר',
     walk: 'הליכה', walkTip: 'הליכה בתוך החדר בגובה העיניים', reset: 'איפוס תצוגה', resetTip: 'חזרה לנקודת המבט השמורה',
-    land: 'מסך לרוחב', landTip: 'מסך מלא, לרוחב, לתצוגה רחבה יותר', turn: 'סובבו את הטלפון לרוחב',
-    hintOrbit: 'גררו לסיבוב · גרירה ימנית להזזה · גלגלת או צביטה לזום · W A S D לתזוזה', hintOrbitTouch: 'ג׳ויסטיק לתזוזה · גררו לסיבוב · צביטה לזום', hintWalkTouch: 'ג׳ויסטיק להליכה · גררו כדי להסתכל מסביב',
-    hintWalkKeys: 'W A S D או החצים להליכה · גררו כדי להסתכל מסביב · Shift למהירות', noModel: 'model.glb לא נמצא'},
+    land: 'מסך לרוחב', landTip: 'מסך מלא, לרוחב, לתצוגה רחבה יותר', full: 'מסך מלא', fullTip: 'מילוי כל המסך (Esc ליציאה)', turn: 'סובבו את הטלפון לרוחב',
+    hintOrbit: 'גררו לסיבוב · גרירה ימנית להזזה · גלגלת לזום · ג׳ויסטיק או W A S D לתזוזה', hintOrbitTouch: 'ג׳ויסטיק לתזוזה · גררו לסיבוב · צביטה לזום', hintWalkTouch: 'ג׳ויסטיק להליכה · גררו כדי להסתכל מסביב',
+    hintWalkKeys: 'ג׳ויסטיק, W A S D או החצים להליכה · גררו כדי להסתכל מסביב · Shift למהירות', noModel: 'model.glb לא נמצא'},
 };
 const T = TEXT[document.documentElement.lang] || TEXT.en;
 for (const e of document.querySelectorAll('[data-t]')) e.textContent = T[e.dataset.t];
@@ -128,6 +128,7 @@ const DOOR_TAGS = ['_csDoors', '_csDrawerFront'];   // Cabinet Sense: doors (wit
 const coarse = matchMedia('(pointer: coarse)').matches;
 document.body.classList.toggle('coarse', coarse);
 if (coarse) $('hint').textContent = T.hintOrbitTouch;
+else { $('land').querySelector('[data-t]').textContent = T.full; $('land').title = T.fullTip; }   // a computer: plain full screen
 const stage = $('stage');
 const renderer = new THREE.WebGLRenderer({antialias: true, powerPreference: 'high-performance'});
 const FULL_DPR = Math.min(devicePixelRatio, coarse ? 1.5 : 2);   // sharp still pictures
@@ -153,12 +154,12 @@ const resize = () => {
 // slow) and the full one only once the view is still. Computers draw every frame through the same passes.
 let composer = null, aoPass = null, aoDone = true, lastMove = 0, bgDirect = null, bgComposer = null;
 function draw(ao) {
-  const full = composer && (ao || !coarse);
+  const full = composer && ao;
   if (bgDirect) scene.background = full ? bgComposer : bgDirect;   // the same colour on screen either way
   if (!full) { renderer.render(scene, camera); return; }
   aoPass.enabled = ao; composer.render();
 }
-let moveDpr = coarse ? Math.min(FULL_DPR, 1) : FULL_DPR, slow = 0, wasMoving = false;
+let moveDpr = coarse ? Math.min(FULL_DPR, 1) : FULL_DPR, MIN_DPR = coarse ? 0.7 : 0.8, slow = 0, wasMoving = false;
 function setDpr(d) {
   if (Math.abs(renderer.getPixelRatio() - d) < 0.01) return;
   renderer.setPixelRatio(d); renderer.setSize(stage.clientWidth, stage.clientHeight, false);
@@ -187,9 +188,9 @@ renderer.setAnimationLoop(() => {
   if (!dirty) wasMoving = false;
   if (dirty) {
     dirty = false;
-    if (coarse) {   // judge the frame rate over the moving frames, and trade resolution for smoothness
+    {   // judge the frame rate over the moving frames, and trade resolution for smoothness
       if (wasMoving) slow = Math.max(-40, Math.min(8, slow + (raw > 1 / 45 ? 1 : raw < 1 / 56 ? -1 : 0)));
-      if (slow >= 8 && moveDpr > 0.7) { moveDpr = Math.max(0.7, moveDpr * 0.85); slow = 0; }
+      if (slow >= 8 && moveDpr > MIN_DPR) { moveDpr = Math.max(MIN_DPR, moveDpr * 0.85); slow = 0; }
       else if (slow <= -40 && moveDpr < FULL_DPR) { moveDpr = Math.min(FULL_DPR, moveDpr * 1.1); slow = 0; }
       setDpr(moveDpr);
     }
@@ -442,7 +443,7 @@ async function setLand(on) {
   document.body.classList.toggle('land', on); $('land').setAttribute('aria-pressed', on);
   if (on) {
     try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen?.({navigationUI: 'hide'}); } catch {}
-    try { await screen.orientation?.lock?.('landscape'); } catch {}
+    if (coarse) try { await screen.orientation?.lock?.('landscape'); } catch {}
   } else {
     try { screen.orientation?.unlock?.(); } catch {}
     try { if (document.fullscreenElement) await document.exitFullscreen(); } catch {}

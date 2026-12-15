@@ -156,7 +156,7 @@ The single-file page carries three.js itself (`vendor/three-bundle.min.js`, buil
 
 ## 6. Phone speed
 
-On a touch screen (`pointer: coarse`) the pages keep the expensive work for still pictures:
+On every device (phones and computers alike, since laptops with built-in graphics lag too) the perspective page keeps the expensive work for still pictures; phones get the extra savings marked below:
 
 - While the camera moves, the scene is drawn straight to the screen, without the ambient-occlusion composer.
 - The resolution while moving adapts: if frames take longer than about 1/45 s it steps down (to 0.7× at the lowest), and climbs back when frames are fast.
