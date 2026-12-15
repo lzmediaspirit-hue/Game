@@ -70,6 +70,11 @@ def main():
         if a.lang == 'he':
             tpl = tpl.replace('<html lang="en">', '<html lang="he" dir="rtl">', 1)
         tpl = tpl.replace("LOOK = await import('./look.js');", inline_module('look.js'))
+        bundle = os.path.join(HERE, 'vendor', 'three-bundle.min.js')
+        if 'window.VENDOR' in tpl and os.path.exists(bundle):
+            # three.js inside the page: it opens offline, from a file, behind any firewall
+            js = open(bundle, encoding='utf-8').read()
+            tpl = re.sub(r'<script type="importmap">.*?</script>', lambda _: '<script>\n%s\n</script>' % js, tpl, count=1, flags=re.S)
         page = tpl.replace('/*GLB_BASE64*/""', '"%s"' % base64.b64encode(glb).decode()) \
                   .replace('<title>SketchUp viewer</title>', '<title>%s</title>' % html.escape(title))
         with open(a.html, 'w', encoding='utf-8') as f:

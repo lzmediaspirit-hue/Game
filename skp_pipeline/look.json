@@ -25,13 +25,13 @@
 
   "scene": {
     "toneMapping": "Neutral",
-    "exposure": 0.85,
+    "exposure": 0.76,
     "environment": "room",
-    "environmentIntensity": 0.6,
+    "environmentIntensity": 0.8,
     "background": "#e9e6e1",
-    "hemi": {"sky": "#fffdf9", "ground": "#8a867f", "intensity": 0.55},
-    "sun": {"color": "#fff8f0", "intensity": 2.6, "shadowMapSize": 4096, "shadowRadius": 3},
-    "downlights": {"color": "#fff6ee", "intensity": 2.2, "spacing": 1.4, "maxLights": 9},
+    "hemi": {"sky": "#fdfdfb", "ground": "#8c8b88", "intensity": 0.65},
+    "sun": {"color": "#fffdf9", "intensity": 2.6, "shadowMapSize": 4096, "shadowRadius": 3},
+    "downlights": {"color": "#fffbf6", "intensity": 2.2, "spacing": 1.4, "maxLights": 9},
     "hideTags": ["_csSwing"]
   }
 }

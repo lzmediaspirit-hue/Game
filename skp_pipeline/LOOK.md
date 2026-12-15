@@ -125,7 +125,8 @@ fitLights(THREE, lights, visibleBox(THREE, gltf.scene));        // key light and
 The `.skp` contains the cabinets and walls, but no floor finish, ceiling or light fittings. The viewer adds these for the walk-through:
 - a procedural oak-plank floor (a 1024 px canvas texture, planks about 1.6 m long);
 - a ceiling at wall height;
-- downlights on a 1.4 m grid: each gets a glowing disc, and at most 9 real lights (`downlights.maxLights`) light the room.
+- downlights on a 1.4 m grid: each gets a glowing disc, and at most 9 real lights (`downlights.maxLights`) light the room. They are spotlights recessed in the ceiling, shining down in a soft cone, so walls and cabinet fronts get the gentle pools of light a real downlight gives. The ceiling has a little light of its own, standing in for the light bounced up from the floor;
+- an oiled-oak floor: planks of slightly different tones, grain, knots, and seams in a bump map so they catch the light;
 
 They aren't written into the `.glb`, so the file holds only what the designer drew. `addRoom` in `look.js` gives other three.js apps the same room.
 
@@ -133,6 +134,7 @@ Both pages also add, when the model is opened (again not written into the `.glb`
 - **Wall plaster** (`walls`, default `#d9d5cd`): each wall's own faces get one plaster colour, a shade darker and greyer than the white cabinet panels, so walls and cabinets read as different things. Windows and anything else set into a wall keep their materials. `paintWalls` in `look.js`.
 - **Backsplash** (`backsplash.height`, default 0.6 m; 0 turns it off): a panel on the wall above every countertop edge that meets a wall. It has the countertop's material, texture scale and thickness, and stands on it. Cabinet Sense countertops are user-drawn panels (tag `_csUserDrawn`): flat slabs between 0.7 and 1.1 m high. Under a window or a wall cabinet the panel is lowered to fit. Tall units, appliances and panels already standing on the counter cut it off. At a corner the second panel stops at the first. Each panel carries its wall's tag, so it hides with that wall. `findCountertops` and `addBacksplash` in `look.js`.
 - **End panels**: a hand-drawn side panel (tag `_csUserDrawn`) that is shallower than the cabinets it closes is stretched to their full depth, doors included, at most 30 cm a side. Only its outer edges move, so a notch still runs across an open niche and nowhere else. `fitEndPanels` in `look.js`.
+- **Windows**: a window drawn only as a flat, unpainted face on a wall becomes a slim white frame with a mullion and a sill, and glass that shows soft daylight. `dressWindows` in `look.js`.
 - **Outlines** (`edges`, default `#34322f` at 45 %): thin graphite lines. Faces are pushed a hair back in depth (polygon offset), so the lines lie cleanly on them instead of breaking up.
 
 On the perspective page the countertops stay on screen when the invisibility switch cuts away their wall (`keepCountertops`).
@@ -144,3 +146,10 @@ On the perspective page the countertops stay on screen when the invisibility swi
 3. Load `model.glb` with any glTF 2.0 loader. Don't re-export it through a tool that recompresses or resizes textures, or you lose the full resolution.
 4. Apply the scene look, with `look.js` in three.js or by hand elsewhere. Use sRGB output, filmic/ACES tone mapping, a neutral environment and a soft key light.
 5. For more detail at a low angle, raise the device pixel ratio or use supersampling. The textures are as sharp as the source images allow (620–900 px across each material swatch in this file); a sharper result needs higher-resolution images in SketchUp.
+
+
+## 5. Ambient occlusion (perspective page)
+
+Once the view is still, the perspective page draws one more frame with ground-truth ambient occlusion (three.js `GTAOPass`). This is the soft shadow where cabinets meet the floor, the walls and each other. While you turn or walk, the faster picture without it is shown. Every frame goes through the same passes, so colours do not shift when the view settles.
+
+The single-file page carries three.js itself (`vendor/three-bundle.min.js`, built by `vendor/build_vendor.sh`). It opens offline, straight from a file, with no CDN; only the web fonts need a connection, and system fonts stand in without one.

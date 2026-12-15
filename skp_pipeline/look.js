@@ -22,12 +22,12 @@
 // it has no imports of its own.
 
 export const DEFAULT_LOOK = {
-  toneMapping: 'Neutral', exposure: 0.85,
-  environment: 'room', environmentIntensity: 0.6,
+  toneMapping: 'Neutral', exposure: 0.76,
+  environment: 'room', environmentIntensity: 0.8,
   background: '#e9e4dc',
-  hemi: {sky: '#fffdf9', ground: '#8a867f', intensity: 0.55},
-  sun: {color: '#fff8f0', intensity: 2.6, shadowMapSize: 4096, shadowRadius: 3},
-  downlights: {color: '#fff6ee', intensity: 2.2, spacing: 1.4, maxLights: 9},
+  hemi: {sky: '#fdfdfb', ground: '#8c8b88', intensity: 0.65},
+  sun: {color: '#fffdf9', intensity: 2.6, shadowMapSize: 4096, shadowRadius: 3},
+  downlights: {color: '#fffbf6', intensity: 2.2, spacing: 1.4, maxLights: 9},
   hideTags: ['_csSwing'],
   walls: {color: '#d9d5cd', roughness: 0.92},          // plaster, a shade apart from white cabinet panels
   edges: {color: '#34322f', opacity: 0.45},             // outlines: thin graphite, not black
@@ -257,6 +257,70 @@ export function fitEndPanels(THREE, root) {
   return changed;
 }
 
+// Windows. A window in these files is often only a flat, unpainted face on the wall (a placeholder
+// for the opening). It is drawn as a window instead: a slim white frame with a mullion, a sill, and
+// glass showing soft daylight. The new window keeps the placeholder's tags, so it hides with its wall.
+// Call before mergeModel. Returns the number of windows dressed.
+export function dressWindows(THREE, root) {
+  root.updateMatrixWorld(true);
+  const walls = [];
+  root.traverse(o => { if (WALL_DEF.test(o.userData.definition || '')) walls.push(faceBox(THREE, o)); });
+  const found = [];
+  root.traverse(o => {
+    if (!o.isMesh || o.userData.kind === 'edges' || WALL_DEF.test(ownDef(o))) return;
+    const m = o.material;
+    if (m.map || m.transparent || !/^(default|material)$/i.test(m.name || 'default')) return;
+    const b = new THREE.Box3().setFromObject(o), s = b.getSize(new THREE.Vector3());
+    const ax = s.x < s.z ? 'x' : 'z', along = ax === 'x' ? 'z' : 'x';
+    if (s[ax] > 0.005 || s[along] < 0.3 || s.y < 0.3 || b.min.y < 0.2) return;
+    // on a wall's face: the room is on the side away from the wall's middle
+    const w = walls.find(w => (Math.abs(w.min[ax] - b.min[ax]) < 0.03 || Math.abs(w.max[ax] - b.max[ax]) < 0.03) &&
+      w.min[along] <= b.min[along] + 0.01 && w.max[along] >= b.max[along] - 0.01 && w.min.y <= b.min.y && w.max.y >= b.max.y);
+    if (!w) return;
+    const dir = Math.sign(b.min[ax] - (w.min[ax] + w.max[ax]) / 2) || 1;
+    found.push({o, b, ax, along, dir});
+  });
+  if (!found.length) return 0;
+  const sky = skyTexture(THREE);
+  const glass = new THREE.MeshBasicMaterial({map: sky, toneMapped: false, name: 'window daylight'});
+  const frame = new THREE.MeshStandardMaterial({color: srgb(THREE, '#ecebe8'), roughness: 0.38, metalness: 0.15, name: 'window frame'});
+  const inv = root.matrixWorld.clone().invert();
+  for (const {o, b, ax, along, dir} of found) {
+    const holder = new THREE.Group(); holder.name = 'Window';
+    const tag = (() => { for (let p = o; p; p = p.parent) if (p.userData.layer && p.userData.layer !== 'Layer0') return p.userData.layer; })();
+    holder.userData = {layer: tag, definition: 'Window'};
+    const face = dir > 0 ? b.max[ax] : b.min[ax];
+    // a box from across-wall range [a0, a1] (measured into the room from the face), along [l0, l1], height [y0, y1]
+    const box = (a0, a1, l0, l1, y0, y1, mat) => {
+      const bb = new THREE.Box3(); bb.min[ax] = face + dir * Math.min(a0, a1); bb.max[ax] = face + dir * Math.max(a0, a1);
+      if (bb.min[ax] > bb.max[ax]) [bb.min[ax], bb.max[ax]] = [bb.max[ax], bb.min[ax]];
+      bb.min[along] = l0; bb.max[along] = l1; bb.min.y = y0; bb.max.y = y1;
+      const sz = bb.getSize(new THREE.Vector3()), m = new THREE.Mesh(new THREE.BoxGeometry(sz.x, sz.y, sz.z), mat);
+      bb.getCenter(m.position); m.castShadow = mat !== glass; m.receiveShadow = true; holder.add(m);
+    };
+    const F = 0.05, D = 0.04, l0 = b.min[along], l1 = b.max[along], y0 = b.min.y, y1 = b.max.y;
+    box(0.001, 0.004, l0 + F, l1 - F, y0 + F, y1 - F, glass);
+    box(0, D, l0, l0 + F, y0, y1, frame); box(0, D, l1 - F, l1, y0, y1, frame);
+    box(0, D, l0 + F, l1 - F, y1 - F, y1, frame); box(0, D, l0 + F, l1 - F, y0, y0 + F, frame);
+    if (l1 - l0 > 0.75) { const mid = (l0 + l1) / 2; box(0, D, mid - 0.025, mid + 0.025, y0 + F, y1 - F, frame); }
+    box(0, 0.12, l0 - 0.04, l1 + 0.04, y0 - 0.03, y0, frame);   // sill
+    holder.applyMatrix4(inv); root.add(holder);
+    o.parent.remove(o);   // the placeholder face
+  }
+  return found.length;
+}
+let skyCanvas = null;
+function skyTexture(THREE) {   // daylight through a window: pale sky over a bright, hazy horizon
+  if (!skyCanvas) {
+    const c = skyCanvas = document.createElement('canvas'); c.width = 64; c.height = 256;
+    const g = c.getContext('2d'), gr = g.createLinearGradient(0, 0, 0, 256);
+    gr.addColorStop(0, '#c9dcec'); gr.addColorStop(0.55, '#e6eef4'); gr.addColorStop(0.75, '#f4f5f2'); gr.addColorStop(1, '#dfe2dc');
+    g.fillStyle = gr; g.fillRect(0, 0, 64, 256);
+  }
+  const t = new THREE.CanvasTexture(skyCanvas); t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
 // Countertops. Cabinet Sense draws worktops as user-drawn panels (tag _csUserDrawn): flat slabs at
 // counter height on top of the base cabinets. Returns [{node, box, mesh}], mesh being its top surface's
 // material holder (the biggest face mesh that is not the plain "Default" edge banding).
@@ -428,7 +492,7 @@ export function addDownlights(THREE, parent, box, look) {
   const group = new THREE.Group();
   const [nx, nz] = grid(l.spacing);
   const discs = new THREE.InstancedMesh(new THREE.CircleGeometry(0.06, 24).rotateX(Math.PI / 2),
-    new THREE.MeshBasicMaterial({color: 0xfff6e8}), nx * nz);
+    new THREE.MeshBasicMaterial({color: 0xfffbf4}), nx * nz);
   const m = new THREE.Matrix4();
   for (let i = 0, k = 0; i < nx; i++) for (let j = 0; j < nz; j++, k++) {
     const [x, z] = at(nx, nz, i, j); discs.setMatrixAt(k, m.makeTranslation(x, box.max.y - 0.003, z));
@@ -439,37 +503,67 @@ export function addDownlights(THREE, parent, box, look) {
   const boost = (nx * nz) / (lx * lz), reach = 6 * Math.sqrt(boost);
   for (let i = 0; i < lx; i++) for (let j = 0; j < lz; j++) {
     const [x, z] = at(lx, lz, i, j);
-    const p = new THREE.PointLight(srgb(THREE, l.color), l.intensity * boost, reach, 2);
-    p.position.set(x, box.max.y - 0.25, z); group.add(p);
+    // recessed in the ceiling and shining down, like a real downlight: a soft cone, so walls and
+    // cabinet fronts get a gentle wash instead of a hot spot
+    const p = new THREE.SpotLight(srgb(THREE, l.color), l.intensity * boost * 1.15, reach, Math.PI * 0.36, 0.75, 2);
+    p.position.set(x, box.max.y - 0.02, z); p.target.position.set(x, box.min.y, z);
+    group.add(p, p.target);
   }
   parent.add(group);
   return group;
 }
 
-// Oak planks drawn once on a canvas (about 1.6 m per texture repeat).
-let plankCanvas = null;
-export function plankTexture(THREE, renderer) {
-  if (!plankCanvas) {
-    const c = plankCanvas = document.createElement('canvas'); c.width = c.height = 1024;
-    const g = c.getContext('2d'), rows = 8, h = 1024 / rows;
-    let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    for (let r = 0; r < rows; r++) {
-      for (let x = -rnd() * 600; x < 1024;) {
-        const len = 460 + rnd() * 380, t = (rnd() - 0.5) * 22;
-        g.fillStyle = `rgb(${200 + t},${174 + t * 0.9},${140 + t * 0.7})`; g.fillRect(x, r * h, len, h);   // light natural oak
-        for (let k = 0; k < 26; k++) {  // grain
-          const y = r * h + rnd() * h; g.strokeStyle = `rgba(110,80,50,${0.06 + rnd() * 0.1})`; g.lineWidth = 0.6 + rnd() * 1.4;
-          g.beginPath(); g.moveTo(x, y); g.bezierCurveTo(x + len * 0.3, y + (rnd() - 0.5) * 8, x + len * 0.7, y + (rnd() - 0.5) * 8, x + len, y + (rnd() - 0.5) * 6); g.stroke();
-        }
-        g.fillStyle = 'rgba(60,40,20,.55)'; g.fillRect(x, r * h, 2, h);
-        x += len;
+// Oak planks drawn once on a canvas (about 1.6 m per texture repeat): planks of slightly different
+// tone, fine grain, a few knots, and a seam between planks. A second canvas holds only the seams, as a
+// bump map, so the joints catch the light like a real floor.
+let plankCanvas = null, seamCanvas = null;
+function drawPlanks() {
+  const N = 2048, rows = 9, h = N / rows;
+  const c = plankCanvas = document.createElement('canvas'); c.width = c.height = N;
+  const b = seamCanvas = document.createElement('canvas'); b.width = b.height = 512;
+  const g = c.getContext('2d'), gb = b.getContext('2d'), k = 512 / N;
+  gb.fillStyle = '#fff'; gb.fillRect(0, 0, 512, 512); gb.fillStyle = '#000';
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const tones = [[205, 182, 150], [196, 170, 136], [212, 191, 160], [188, 163, 130], [201, 177, 143]];
+  for (let r = 0; r < rows; r++) {
+    for (let x = -rnd() * 900; x < N;) {
+      const len = 900 + rnd() * 700, y0 = r * h, [cr, cg, cb] = tones[Math.floor(rnd() * tones.length)], t = (rnd() - 0.5) * 10;
+      g.fillStyle = `rgb(${cr + t},${cg + t},${cb + t})`; g.fillRect(x, y0, len, h);
+      for (let n = 0; n < 70; n++) {   // grain: long, nearly straight strokes
+        const y = y0 + rnd() * h, dark = rnd() < 0.5;
+        g.strokeStyle = dark ? `rgba(120,88,55,${0.04 + rnd() * 0.09})` : `rgba(240,225,200,${0.04 + rnd() * 0.06})`;
+        g.lineWidth = 0.6 + rnd() * 2.2;
+        g.beginPath(); g.moveTo(x, y);
+        g.bezierCurveTo(x + len * 0.33, y + (rnd() - 0.5) * 10, x + len * 0.66, y + (rnd() - 0.5) * 10, x + len, y + (rnd() - 0.5) * 8); g.stroke();
       }
-      g.fillStyle = 'rgba(60,40,20,.5)'; g.fillRect(0, r * h, 1024, 2);
+      if (rnd() < 0.35) {   // a small knot
+        const kx = x + 80 + rnd() * (len - 160), ky = y0 + 20 + rnd() * (h - 40), rad = 6 + rnd() * 10;
+        const kg = g.createRadialGradient(kx, ky, 0, kx, ky, rad * 2.2);
+        kg.addColorStop(0, 'rgba(95,65,40,.55)'); kg.addColorStop(0.45, 'rgba(120,85,55,.25)'); kg.addColorStop(1, 'rgba(120,85,55,0)');
+        g.fillStyle = kg; g.beginPath(); g.ellipse(kx, ky, rad * 3, rad * 1.4, 0, 0, Math.PI * 2); g.fill();
+      }
+      const shade = g.createLinearGradient(0, y0, 0, y0 + h);   // slight bevel: plank edges a touch darker
+      shade.addColorStop(0, 'rgba(70,50,30,.10)'); shade.addColorStop(0.08, 'rgba(70,50,30,0)');
+      shade.addColorStop(0.92, 'rgba(70,50,30,0)'); shade.addColorStop(1, 'rgba(70,50,30,.12)');
+      g.fillStyle = shade; g.fillRect(x, y0, len, h);
+      g.fillStyle = 'rgba(70,50,30,.45)'; g.fillRect(x, y0, 2, h);
+      gb.fillRect(x * k, y0 * k, 1.2, h * k);
+      x += len;
     }
+    g.fillStyle = 'rgba(70,50,30,.42)'; g.fillRect(0, r * h, N, 2);
+    gb.fillRect(0, r * h * k, 512, 1.2);
   }
-  const t = new THREE.CanvasTexture(plankCanvas);
-  t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+}
+export function plankTexture(THREE, renderer) {
+  if (!plankCanvas) drawPlanks();
+  const make = (canvas, srgbSpace) => {
+    const t = new THREE.CanvasTexture(canvas);
+    if (srgbSpace) t.colorSpace = THREE.SRGBColorSpace;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    return t;
+  };
+  const t = make(plankCanvas, true);
+  t.userData.bump = make(seamCanvas, false);
   return t;
 }
 
@@ -478,12 +572,15 @@ export function plankTexture(THREE, renderer) {
 export function addRoom(THREE, renderer, parent, box, look) {
   const s = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3()), pad = 1.4;
   const group = new THREE.Group();
-  const tex = plankTexture(THREE, renderer); tex.repeat.set((s.x + pad * 2) / 1.6, (s.z + pad * 2) / 1.6);
+  const tex = plankTexture(THREE, renderer), bump = tex.userData.bump;
+  tex.repeat.set((s.x + pad * 2) / 1.6, (s.z + pad * 2) / 1.6); bump.repeat.copy(tex.repeat);
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(s.x + pad * 2, s.z + pad * 2).rotateX(-Math.PI / 2),
-    new THREE.MeshStandardMaterial({map: tex, roughness: 0.55, metalness: 0}));
+    new THREE.MeshPhysicalMaterial({map: tex, bumpMap: bump, bumpScale: 1.2, roughness: 0.5, metalness: 0,
+      clearcoat: 0.25, clearcoatRoughness: 0.35}));   // oiled oak: a soft sheen over the wood
   floor.position.set(c.x, box.min.y - 0.001, c.z); floor.receiveShadow = true;
   const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(s.x, s.z).rotateX(Math.PI / 2),
-    new THREE.MeshStandardMaterial({color: 0xf6f3ee, roughness: 0.95}));
+    new THREE.MeshStandardMaterial({color: 0xf6f3ee, roughness: 0.95,
+      emissive: 0xf6f3ee, emissiveIntensity: 0.42}));   // light bounced up from the floor and walls
   ceiling.position.set(c.x, box.max.y, c.z);
   group.add(floor, ceiling);
   const downlights = addDownlights(THREE, group, box, look);
