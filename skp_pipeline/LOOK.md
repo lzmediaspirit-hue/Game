@@ -150,7 +150,7 @@ On the perspective page the countertops stay on screen when the invisibility swi
 
 ## 5. Ambient occlusion (perspective page)
 
-Once the view is still, the perspective page draws one more frame with ground-truth ambient occlusion (three.js `GTAOPass`). This is the soft shadow where cabinets meet the floor, the walls and each other. While you turn or walk, the faster picture without it is shown. Every frame goes through the same passes, so colours do not shift when the view settles.
+Once the view is still, the perspective page draws one more frame with ground-truth ambient occlusion (three.js `GTAOPass`). This is the soft shadow where cabinets meet the floor, the walls and each other. While you turn or walk, the faster picture without it is shown. On a computer every frame goes through the same passes; on a phone see section 6 (the background is matched so the switch does not show).
 
 The single-file page carries three.js itself (`vendor/three-bundle.min.js`, built by `vendor/build_vendor.sh`). It opens offline, straight from a file, with no CDN; only the web fonts need a connection, and system fonts stand in without one.
 
