@@ -6,7 +6,7 @@
 <title>SketchUp viewer</title>
 <style>
 /* One view of the design: the "Perspective" scene saved in the .skp, with a doors switch,
-   an invisibility switch (walls in the way are cut away) and, when the file holds several
+   an invisibility switch, off at first (walls in the way are cut away), a joystick on phones to slide the view and, when the file holds several
    kitchens side by side, a choice of kitchen.
    Same colours and type as viewer.html: warm plaster, graphite ink, one signal orange. */
 @import url('https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600&family=Inter:wght@400;500&family=Heebo:wght@400;500;600&display=swap');
@@ -38,7 +38,7 @@ button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 #stick{position:fixed;left:24px;bottom:24px;width:128px;height:128px;border-radius:50%;background:var(--glass);border:1px solid var(--line);
   display:none;touch-action:none;backdrop-filter:blur(8px)}
 #stick i{position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px;border-radius:50%;background:var(--ink);opacity:.35}
-body.walking.coarse #stick{display:block}
+body.coarse #stick{display:block}
 body.walking #cutaway,body.walking #reset{display:none}
 #land{display:none}body.coarse #land{display:inline-flex}
 #turn{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);padding:14px 18px;background:var(--glass);border:1px solid var(--line);border-radius:10px;
@@ -68,7 +68,7 @@ button{touch-action:manipulation}
   <h1 id="title"></h1>
   <div class="seg" id="kitchens" role="group" aria-label="Kitchen" data-tl="kitchen" hidden></div>
   <button id="doors" class="toggle" aria-pressed="true" title="Show or hide the cabinet doors and drawer fronts" data-tt="doorsTip"><span class="sw" aria-hidden="true"></span><span data-t="doors">Doors</span></button>
-  <button id="cutaway" class="toggle" aria-pressed="true" title="Hide the walls, and the cabinets on them, that stand between you and the room" data-tt="cutTip"><span class="sw" aria-hidden="true"></span><span data-t="cut">Invisibility</span></button>
+  <button id="cutaway" class="toggle" aria-pressed="false" title="Hide the walls, and the cabinets on them, that stand between you and the room" data-tt="cutTip"><span class="sw" aria-hidden="true"></span><span data-t="cut">Invisibility</span></button>
   <button id="walk" class="toggle" aria-pressed="false" title="Walk inside the room at eye height" data-tt="walkTip"><span class="sw" aria-hidden="true"></span><span data-t="walk">Walk</span></button>
   <button id="reset" title="Back to the saved perspective" data-tt="resetTip" data-t="reset">Reset view</button>
   <button id="land" class="toggle" aria-pressed="false" title="Full screen, sideways, for a wider view" data-tt="landTip"><span class="sw" aria-hidden="true"></span><span data-t="land">Landscape</span></button>
@@ -90,7 +90,7 @@ const TEXT = {
     cut: 'Invisibility', cutTip: 'Hide the walls, and the cabinets on them, that stand between you and the room',
     walk: 'Walk', walkTip: 'Walk inside the room at eye height', reset: 'Reset view', resetTip: 'Back to the saved perspective',
     land: 'Landscape', landTip: 'Full screen, sideways, for a wider view', turn: 'Turn your phone sideways',
-    hintOrbit: 'Drag to turn · right-drag to pan · scroll or pinch to zoom', hintWalkTouch: 'Joystick to walk · drag to look around',
+    hintOrbit: 'Drag to turn · right-drag to pan · scroll or pinch to zoom · W A S D to move', hintOrbitTouch: 'Joystick to move · drag to turn · pinch to zoom', hintWalkTouch: 'Joystick to walk · drag to look around',
     hintWalkKeys: 'W A S D or arrows to walk · drag to look around · Shift to hurry', noModel: 'model.glb not found'},
   he: {loading: 'טוען', engine: 'לא ניתן לטעון את מנוע התלת־ממד: ', decoding: 'פותח את הדגם', building: 'בונה את הדגם',
     optimising: 'מכין את הגאומטריה', materials: 'מכין את החומרים', kitchen: 'מטבח',
@@ -98,7 +98,7 @@ const TEXT = {
     cut: 'שקיפות', cutTip: 'הסתרת הקירות, והארונות שעליהם, שעומדים בינך לבין החדר',
     walk: 'הליכה', walkTip: 'הליכה בתוך החדר בגובה העיניים', reset: 'איפוס תצוגה', resetTip: 'חזרה לנקודת המבט השמורה',
     land: 'מסך לרוחב', landTip: 'מסך מלא, לרוחב, לתצוגה רחבה יותר', turn: 'סובבו את הטלפון לרוחב',
-    hintOrbit: 'גררו לסיבוב · גרירה ימנית להזזה · גלגלת או צביטה לזום', hintWalkTouch: 'ג׳ויסטיק להליכה · גררו כדי להסתכל מסביב',
+    hintOrbit: 'גררו לסיבוב · גרירה ימנית להזזה · גלגלת או צביטה לזום · W A S D לתזוזה', hintOrbitTouch: 'ג׳ויסטיק לתזוזה · גררו לסיבוב · צביטה לזום', hintWalkTouch: 'ג׳ויסטיק להליכה · גררו כדי להסתכל מסביב',
     hintWalkKeys: 'W A S D או החצים להליכה · גררו כדי להסתכל מסביב · Shift למהירות', noModel: 'model.glb לא נמצא'},
 };
 const T = TEXT[document.documentElement.lang] || TEXT.en;
@@ -127,6 +127,7 @@ try {
 const DOOR_TAGS = ['_csDoors', '_csDrawerFront'];   // Cabinet Sense: doors (with handles and swing marks), and drawer fronts
 const coarse = matchMedia('(pointer: coarse)').matches;
 document.body.classList.toggle('coarse', coarse);
+if (coarse) $('hint').textContent = T.hintOrbitTouch;
 const stage = $('stage');
 const renderer = new THREE.WebGLRenderer({antialias: true, powerPreference: 'high-performance'});
 const FULL_DPR = Math.min(devicePixelRatio, coarse ? 1.5 : 2);   // sharp still pictures
@@ -181,7 +182,7 @@ const clock = new THREE.Clock();
 const AO_DELAY = coarse ? 450 : 220;   // ms of stillness before the full picture
 renderer.setAnimationLoop(() => {
   const raw = clock.getDelta(), dt = Math.min(raw, 0.1);   // slow phones still walk at full speed
-  if (walking) stepWalk(dt); else controls.update();
+  if (walking) stepWalk(dt); else { stepOrbit(dt); controls.update(); }
   const t = performance.now();
   if (!dirty) wasMoving = false;
   if (dirty) {
@@ -198,7 +199,7 @@ renderer.setAnimationLoop(() => {
   }
 });
 
-let model, persp, look, lights, room = null, doorsOn = true, cutOn = true;
+let model, persp, look, lights, room = null, doorsOn = true, cutOn = false;
 // kitchens: a file can hold several designs side by side; each is drawn and framed on its own.
 // K: the one on screen {merged, walls, roomBox}
 let kitchens = [], K = null, cut = new Set(), splash = [];
@@ -376,12 +377,36 @@ function stepWalk(dt) {
   if (!blocked(pos.x, pos.z + dz)) pos.z += dz; else vel.y = 0;
   placeCamera();
 }
+// Joystick (or W A S D) in the ordinary view: slides the camera and the point it turns around
+// together across the floor, in the direction the camera faces; speed grows with the distance.
+const ovel = new THREE.Vector2(), oFwd = new THREE.Vector3(), oMove = new THREE.Vector3(), oRoom = new THREE.Box3();
+function stepOrbit(dt) {
+  let f = 0, r = 0;
+  if (keys.has('KeyW') || keys.has('ArrowUp')) f++; if (keys.has('KeyS') || keys.has('ArrowDown')) f--;
+  if (keys.has('KeyD') || keys.has('ArrowRight')) r++; if (keys.has('KeyA') || keys.has('ArrowLeft')) r--;
+  f -= stickVec[1]; r += stickVec[0];
+  let len = Math.hypot(f, r);
+  if (len < 0.08) { f = r = len = 0; }
+  if (len > 1) { f /= len; r /= len; }
+  const k = 1 - Math.exp(-dt * (len ? 9 : 12));
+  ovel.x += (r - ovel.x) * k; ovel.y += (f - ovel.y) * k;
+  if (!len && ovel.lengthSq() < 1e-4) { ovel.set(0, 0); return; }
+  camera.getWorldDirection(oFwd); oFwd.y = 0;
+  if (oFwd.lengthSq() < 1e-6) oFwd.set(0, 0, -1).applyQuaternion(camera.quaternion).setY(0);
+  oFwd.normalize();
+  const sp = Math.max(0.8, camera.position.distanceTo(controls.target) * 0.45) * dt;
+  oMove.set(-oFwd.z, 0, oFwd.x).multiplyScalar(ovel.x * sp).addScaledVector(oFwd, ovel.y * sp);
+  oRoom.copy(box).expandByScalar(1.5);   // stay near the kitchen
+  const t0 = controls.target.clone(); controls.target.add(oMove); oRoom.clampPoint(controls.target, controls.target);
+  camera.position.add(oMove.subVectors(controls.target, t0));
+  invalidate(); if (K && updateCut()) applyVis();
+}
 function setWalk(on) {
-  keys.clear(); endStick(); look0 = null; vel.set(0, 0);
+  keys.clear(); endStick(); look0 = null; vel.set(0, 0); ovel.set(0, 0);
   walking = on; document.body.classList.toggle('walking', on); $('walk').setAttribute('aria-pressed', on);
   controls.enabled = !on;
   room.ceiling.visible = on;
-  $('hint').textContent = on ? (coarse ? T.hintWalkTouch : T.hintWalkKeys) : T.hintOrbit;
+  $('hint').textContent = on ? (coarse ? T.hintWalkTouch : T.hintWalkKeys) : (coarse ? T.hintOrbitTouch : T.hintOrbit);
   if (on) { cut = new Set(); applyVis(); startWalk(); }
   else { camera.fov = persp?.fov || 35; camera.rotation.set(0, 0, 0); camera.updateProjectionMatrix(); cut = new Set(); applyVis(); frame(); }
 }
@@ -396,7 +421,7 @@ renderer.domElement.addEventListener('pointermove', e => {
 const endLook = e => { if (look0 && e.pointerId === look0.id) look0 = null; };
 renderer.domElement.addEventListener('pointerup', endLook); renderer.domElement.addEventListener('pointercancel', endLook);
 renderer.domElement.addEventListener('wheel', e => { if (!walking) return; camera.fov = Math.max(35, Math.min(90, camera.fov + e.deltaY * 0.03)); camera.updateProjectionMatrix(); invalidate(); }, {passive: true});
-addEventListener('keydown', e => { if (walking && !e.target.closest?.('input')) { keys.add(e.code); if (e.code.startsWith('Arrow')) e.preventDefault(); } });
+addEventListener('keydown', e => { if (!e.target.closest?.('input')) { keys.add(e.code); if (e.code.startsWith('Arrow')) e.preventDefault(); } });
 addEventListener('keyup', e => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
 const stick = $('stick'), knob = stick.querySelector('i'); let stickId = null;
