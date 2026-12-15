@@ -10,6 +10,7 @@ The look (material finishes, lighting) comes from look.json unless --look or
 """
 import argparse
 import base64
+import html
 import os
 import re
 import sys
@@ -42,6 +43,8 @@ def main():
     ap.add_argument('--page', choices=['viewer', 'perspective'], default='viewer',
                     help='page for --html: the full viewer (walk, overview, tags, scenes), or only the '
                          'saved Perspective view with a doors switch')
+    ap.add_argument('--lang', choices=['en', 'he'], default='en', help='language of the perspective page (he: Hebrew, right to left)')
+    ap.add_argument('--title', help='page title (default: the .skp file name)')
     ap.add_argument('--no-edges', action='store_true', help='leave out edge lines')
     ap.add_argument('--look', help='look file: material finishes and lighting (default look.json)')
     ap.add_argument('--no-look', action='store_true', help='plain SketchUp materials, no finishes or lighting settings')
@@ -63,10 +66,12 @@ def main():
 
     if a.html:
         tpl = open(os.path.join(HERE, a.page + '.html'), encoding='utf-8').read()
-        title = os.path.splitext(os.path.basename(a.skp))[0]
+        title = a.title or os.path.splitext(os.path.basename(a.skp))[0]
+        if a.lang == 'he':
+            tpl = tpl.replace('<html lang="en">', '<html lang="he" dir="rtl">', 1)
         tpl = tpl.replace("LOOK = await import('./look.js');", inline_module('look.js'))
         page = tpl.replace('/*GLB_BASE64*/""', '"%s"' % base64.b64encode(glb).decode()) \
-                  .replace('<title>SketchUp viewer</title>', '<title>%s</title>' % title)
+                  .replace('<title>SketchUp viewer</title>', '<title>%s</title>' % html.escape(title))
         with open(a.html, 'w', encoding='utf-8') as f:
             f.write(page)
         print('wrote %s' % a.html)

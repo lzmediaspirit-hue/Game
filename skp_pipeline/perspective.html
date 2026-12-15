@@ -9,7 +9,7 @@
    an invisibility switch (walls in the way are cut away) and, when the file holds several
    kitchens side by side, a choice of kitchen.
    Same colours and type as viewer.html: warm plaster, graphite ink, one signal orange. */
-@import url('https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600&family=Inter:wght@400;500&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600&family=Inter:wght@400;500&family=Heebo:wght@400;500;600&display=swap');
 :root{color-scheme:light;--bg:#ece7df;--ink:#1e1f21;--mute:#6c6a66;--line:#dcd5ca;--acc:#e2571e;--glass:rgba(250,248,244,.92)}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
@@ -47,34 +47,64 @@ body.land #turn{display:block}
 @media (orientation:landscape) and (max-height:540px){
   .card{top:max(8px,env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));right:auto;flex-wrap:nowrap;gap:6px;padding:4px}
   .card h1{display:none}
+  [dir=rtl] .card{left:auto;right:max(8px,env(safe-area-inset-right))}
   button{min-height:32px;padding:6px 10px;font-size:13px}
   #stick{left:max(24px,calc(env(safe-area-inset-left) + 12px));bottom:max(20px,env(safe-area-inset-bottom))}
   .hint{display:none}
   body.land #turn{display:none}
 }
-@media (max-width:520px){.card{left:8px;right:8px;top:8px;flex-wrap:wrap}.card h1{max-width:100%;flex-basis:100%}.hint{display:none}}
+[dir=rtl] body{font-family:Heebo,Inter,system-ui,sans-serif}
+[dir=rtl] .card{left:auto;right:16px;padding:8px 14px 8px 8px}
+[dir=rtl] .card h1,[dir=rtl] button,[dir=rtl] #turn{font-family:Heebo,Inter,system-ui,sans-serif}
+[dir=rtl] .seg button{border-left:0;border-right:1px solid var(--line)}[dir=rtl] .seg button:first-child{border-right:0}
+[dir=rtl] .toggle[aria-pressed=true] .sw::after{transform:translateX(12px)}
+button{touch-action:manipulation}
+@media (max-width:520px){.card,[dir=rtl] .card{left:8px;right:8px;top:8px;flex-wrap:wrap}.card h1{max-width:100%;flex-basis:100%}.hint{display:none}}
 </style>
 </head>
 <body>
 <div id="stage"></div>
 <div class="card">
   <h1 id="title"></h1>
-  <div class="seg" id="kitchens" role="group" aria-label="Kitchen" hidden></div>
-  <button id="doors" class="toggle" aria-pressed="true" title="Show or hide the cabinet doors"><span class="sw" aria-hidden="true"></span>Doors</button>
-  <button id="cutaway" class="toggle" aria-pressed="true" title="Hide the walls, and the cabinets on them, that stand between you and the room"><span class="sw" aria-hidden="true"></span>Invisibility</button>
-  <button id="walk" class="toggle" aria-pressed="false" title="Walk inside the room at eye height"><span class="sw" aria-hidden="true"></span>Walk</button>
-  <button id="reset" title="Back to the saved perspective">Reset view</button>
-  <button id="land" class="toggle" aria-pressed="false" title="Full screen, sideways, for a wider view"><span class="sw" aria-hidden="true"></span>Landscape</button>
+  <div class="seg" id="kitchens" role="group" aria-label="Kitchen" data-tl="kitchen" hidden></div>
+  <button id="doors" class="toggle" aria-pressed="true" title="Show or hide the cabinet doors and drawer fronts" data-tt="doorsTip"><span class="sw" aria-hidden="true"></span><span data-t="doors">Doors</span></button>
+  <button id="cutaway" class="toggle" aria-pressed="true" title="Hide the walls, and the cabinets on them, that stand between you and the room" data-tt="cutTip"><span class="sw" aria-hidden="true"></span><span data-t="cut">Invisibility</span></button>
+  <button id="walk" class="toggle" aria-pressed="false" title="Walk inside the room at eye height" data-tt="walkTip"><span class="sw" aria-hidden="true"></span><span data-t="walk">Walk</span></button>
+  <button id="reset" title="Back to the saved perspective" data-tt="resetTip" data-t="reset">Reset view</button>
+  <button id="land" class="toggle" aria-pressed="false" title="Full screen, sideways, for a wider view" data-tt="landTip"><span class="sw" aria-hidden="true"></span><span data-t="land">Landscape</span></button>
 </div>
-<div class="hint" id="hint">Drag to turn · right-drag to pan · scroll or pinch to zoom</div>
+<div class="hint" id="hint" data-t="hintOrbit">Drag to turn · right-drag to pan · scroll or pinch to zoom</div>
 <div id="stick" aria-hidden="true"><i></i></div>
-<div id="turn" role="status">Turn your phone sideways</div>
-<div id="status"><span id="prog">Loading</span></div>
+<div id="turn" role="status" data-t="turn">Turn your phone sideways</div>
+<div id="status"><span id="prog" data-t="loading">Loading</span></div>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 <script type="module">
 {
 const EMBEDDED = /*GLB_BASE64*/"";
 const $ = id => document.getElementById(id);
+// Words on the page, in the page's language (<html lang>: skp2glb.py --lang he for Hebrew)
+const TEXT = {
+  en: {loading: 'Loading', engine: 'Could not load the 3D engine: ', decoding: 'Decoding the model', building: 'Building the model',
+    optimising: 'Optimising the geometry', materials: 'Preparing the materials', kitchen: 'Kitchen',
+    doors: 'Doors', doorsTip: 'Show or hide the cabinet doors and drawer fronts',
+    cut: 'Invisibility', cutTip: 'Hide the walls, and the cabinets on them, that stand between you and the room',
+    walk: 'Walk', walkTip: 'Walk inside the room at eye height', reset: 'Reset view', resetTip: 'Back to the saved perspective',
+    land: 'Landscape', landTip: 'Full screen, sideways, for a wider view', turn: 'Turn your phone sideways',
+    hintOrbit: 'Drag to turn · right-drag to pan · scroll or pinch to zoom', hintWalkTouch: 'Joystick to walk · drag to look around',
+    hintWalkKeys: 'W A S D or arrows to walk · drag to look around · Shift to hurry', noModel: 'model.glb not found'},
+  he: {loading: 'טוען', engine: 'לא ניתן לטעון את מנוע התלת־ממד: ', decoding: 'פותח את הדגם', building: 'בונה את הדגם',
+    optimising: 'מכין את הגאומטריה', materials: 'מכין את החומרים', kitchen: 'מטבח',
+    doors: 'דלתות', doorsTip: 'הצגה או הסתרה של דלתות הארונות וחזיתות המגירות',
+    cut: 'שקיפות', cutTip: 'הסתרת הקירות, והארונות שעליהם, שעומדים בינך לבין החדר',
+    walk: 'הליכה', walkTip: 'הליכה בתוך החדר בגובה העיניים', reset: 'איפוס תצוגה', resetTip: 'חזרה לנקודת המבט השמורה',
+    land: 'מסך לרוחב', landTip: 'מסך מלא, לרוחב, לתצוגה רחבה יותר', turn: 'סובבו את הטלפון לרוחב',
+    hintOrbit: 'גררו לסיבוב · גרירה ימנית להזזה · גלגלת או צביטה לזום', hintWalkTouch: 'ג׳ויסטיק להליכה · גררו כדי להסתכל מסביב',
+    hintWalkKeys: 'W A S D או החצים להליכה · גררו כדי להסתכל מסביב · Shift למהירות', noModel: 'model.glb לא נמצא'},
+};
+const T = TEXT[document.documentElement.lang] || TEXT.en;
+for (const e of document.querySelectorAll('[data-t]')) e.textContent = T[e.dataset.t];
+for (const e of document.querySelectorAll('[data-tt]')) e.title = T[e.dataset.tt];
+for (const e of document.querySelectorAll('[data-tl]')) e.setAttribute('aria-label', T[e.dataset.tl]);
 const prog = t => { $('prog').textContent = t; };
 let THREE, GLTFLoader, OrbitControls, RoomEnvironment, LOOK;
 try {
@@ -83,7 +113,7 @@ try {
   ({GLTFLoader} = await import('three/addons/loaders/GLTFLoader.js'));
   ({OrbitControls} = await import('three/addons/controls/OrbitControls.js'));
   ({RoomEnvironment} = await import('three/addons/environments/RoomEnvironment.js'));
-} catch (e) { prog('Could not load the 3D engine: ' + e.message); throw e; }
+} catch (e) { prog(T.engine + e.message); throw e; }
 
 const DOOR_TAGS = ['_csDoors', '_csDrawerFront'];   // Cabinet Sense: doors (with handles and swing marks), and drawer fronts
 const coarse = matchMedia('(pointer: coarse)').matches;
@@ -105,7 +135,7 @@ new ResizeObserver(resize).observe(stage);
 controls.addEventListener('change', () => { invalidate(); if (K && updateCut()) applyVis(); });
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const dt = Math.min(clock.getDelta(), 0.1);   // slow phones still walk at full speed
   if (walking) stepWalk(dt); else controls.update();
   if (dirty) { dirty = false; renderer.render(scene, camera); }
 });
@@ -263,11 +293,11 @@ function stepWalk(dt) {
   placeCamera();
 }
 function setWalk(on) {
+  keys.clear(); endStick(); look0 = null;
   walking = on; document.body.classList.toggle('walking', on); $('walk').setAttribute('aria-pressed', on);
   controls.enabled = !on;
   room.ceiling.visible = on;
-  $('hint').textContent = on ? (coarse ? 'Joystick to walk · drag to look around' : 'W A S D or arrows to walk · drag to look around · Shift to hurry')
-                             : 'Drag to turn · right-drag to pan · scroll or pinch to zoom';
+  $('hint').textContent = on ? (coarse ? T.hintWalkTouch : T.hintWalkKeys) : T.hintOrbit;
   if (on) { cut = new Set(); applyVis(); startWalk(); }
   else { camera.fov = persp?.fov || 35; camera.rotation.set(0, 0, 0); camera.updateProjectionMatrix(); cut = new Set(); applyVis(); frame(); }
 }
@@ -312,7 +342,7 @@ async function setLand(on) {
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && document.body.classList.contains('land')) setLand(false); });
 
 async function open(buf) {
-  prog('Building the model');
+  prog(T.building);
   const gltf = await new GLTFLoader().parseAsync(buf, '');
   model = gltf.scene;
   const info = model.userData || {};
@@ -332,7 +362,7 @@ async function open(buf) {
   const counters = LOOK.findCountertops(THREE, root);
   splash = LOOK.addBacksplash(THREE, root, look, counters);   // 60 cm marble on the wall above each countertop
   LOOK.keepCountertops(counters);                    // invisibility hides the wall and its cabinets, never the worktop
-  prog('Optimising the geometry');
+  prog(T.optimising);
   for (const objs of splitKitchens([...root.children])) {
     const group = new THREE.Group(); root.add(group);
     for (const o of objs) group.add(o);   // same parent transform, so nothing moves
@@ -345,11 +375,11 @@ async function open(buf) {
     kitchens.push({merged: LOOK.mergeModel(THREE, group), walls: findWalls(group, roomBox), roomBox, foot: footprints(group, roomBox)});
   }
   if (kitchens.length > 1) {
-    $('kitchens').innerHTML = kitchens.map((_, i) => `<button data-k="${i}" aria-pressed="false">Kitchen ${i + 1}</button>`).join('');
+    $('kitchens').innerHTML = kitchens.map((_, i) => `<button data-k="${i}" aria-pressed="false">${T.kitchen} ${i + 1}</button>`).join('');
     $('kitchens').hidden = false;
   }
   showKitchen(0);
-  prog('Preparing the materials');
+  prog(T.materials);
   try { await renderer.compileAsync(scene, camera); } catch {}
   invalidate(true);
   $('status').style.display = 'none';
@@ -368,8 +398,8 @@ $('title').textContent = document.title;
 
 try {
   let buf;
-  if (EMBEDDED) { prog('Decoding the model'); buf = Uint8Array.from(atob(EMBEDDED), c => c.charCodeAt(0)).buffer; }
-  else { const res = await fetch('model.glb'); if (!res.ok) throw new Error('model.glb not found (' + res.status + ')'); buf = await res.arrayBuffer(); }
+  if (EMBEDDED) { prog(T.decoding); buf = (b => { const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u.buffer; })(atob(EMBEDDED)); }
+  else { const res = await fetch('model.glb'); if (!res.ok) throw new Error(T.noModel + ' (' + res.status + ')'); buf = await res.arrayBuffer(); }
   await open(buf);
 } catch (e) { prog(e.message); console.error(e); }
 }

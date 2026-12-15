@@ -790,7 +790,7 @@ try {
   let buf;
   if (EMBEDDED) {
     prog('Decoding the model');
-    buf = Uint8Array.from(atob(EMBEDDED), c => c.charCodeAt(0)).buffer;
+    buf = (b => { const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u.buffer; })(atob(EMBEDDED));
   } else {
     const res = await fetch('model.glb');
     if (!res.ok) throw new Error('model.glb not found (' + res.status + ')');
