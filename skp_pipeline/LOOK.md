@@ -66,12 +66,13 @@ Built-in rules:
 | Rule | Finish | Matches in the sample file |
 |---|---|---|
 | `csWallBack` | Plaster, opaque. Cabinet Sense paints the outside of walls a translucent blue as a drafting aid. | csWallBack |
-| `csWall…` | Matt plaster | csWallFront, csWallMoulding |
+| `csWall…` | Matt plaster, neutral off-white (Cabinet Sense paints the inner face peach, csWallFront) | csWallFront, csWallMoulding |
 | glass / mirror | Clear glass with transmission, IOR 1.5 | Glass_Basic_01 |
 | steel / metal / handle | Brushed metal | csHandleDefaultDefault |
 | stone / marble / quartz | Polished stone with a light clearcoat | 2091-סטון |
 | gloss / lacquer | High-gloss lacquer | — |
 | white / matt / paint | Satin lacquer | לבן_טאפ_1311 |
+| formica / laminate | Satin laminate | פורמייקה-בירמן-2023-יער-1 |
 | oak / walnut / wood / veneer / 4-digit code | Satin wood | D548918_אגוז, 7180 |
 | anything else | Neutral satin | — |
 
@@ -85,13 +86,13 @@ glTF can't store lighting or camera settings, so the `scene` section of `look.js
 
 | Setting | Value | Why |
 |---|---|---|
-| `toneMapping` | ACES filmic | Soft highlights, like a photo, instead of clipped whites |
-| `exposure` | 1.0 | |
+| `toneMapping` | Neutral (Khronos PBR Neutral) | Keeps texture colours as in the swatch; ACES lightened and greyed wood and laminate by about 40% |
+| `exposure` | 0.85 | A lit wood front renders close to its swatch instead of 1.4x brighter |
 | `environment` | `room`: three.js's RoomEnvironment, a neutral studio | Gives every surface soft, even reflections, which is what makes the stone and lacquer read as glossy |
 | `environmentIntensity` | 0.6 | |
-| `hemi` | Warm sky (#fffaf2) over a brown floor bounce (#8c7f6c), 0.55 | Fill light so shaded sides aren't black |
-| `sun` | Warm white (#fff2e0), 2.6, 4096 px soft shadow map | Key light with soft shadows, from above the front-right |
-| `downlights` | Warm (#ffe6c8), 2.2, one every 1.4 m, at most 9 real lights | Recessed ceiling lights for interior views |
+| `hemi` | Near-white sky (#fffdf9) over a neutral floor bounce (#8a867f), 0.55 | Fill light so shaded sides aren't black |
+| `sun` | Near-white (#fff8f0), 2.6, 4096 px soft shadow map | Key light with soft shadows, from above the front-right |
+| `downlights` | Soft warm white (#fff6ee), 2.2, one every 1.4 m, at most 9 real lights | Recessed ceiling lights for interior views |
 | `hideTags` | `_csSwing` | Door-swing marks aren't part of the finished room |
 
 **In three.js,** `look.js` applies all of this:
@@ -100,7 +101,7 @@ glTF can't store lighting or camera settings, so the `scene` section of `look.js
 import {setupRenderer, setupScene, prepareModel, mergeModel, visibleBox, fitLights} from './look.js';
 const gltf = await new GLTFLoader().loadAsync('model.glb');
 const look = gltf.scene.userData.look;
-setupRenderer(THREE, renderer, look);                           // sRGB output, ACES, soft shadows
+setupRenderer(THREE, renderer, look);                           // sRGB output, Neutral tone mapping, soft shadows
 const lights = setupScene(THREE, renderer, scene, look, {RoomEnvironment});
 prepareModel(THREE, gltf.scene, renderer, look);                // anisotropy, shadows, hidden tags
 scene.add(mergeModel(THREE, gltf.scene));                       // same picture in far fewer draw calls

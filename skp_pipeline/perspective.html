@@ -5,7 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SketchUp viewer</title>
 <style>
-/* One view of the design: the "Perspective" scene saved in the .skp, with a doors switch.
+/* One view of the design: the "Perspective" scene saved in the .skp, with a doors switch,
+   an invisibility switch (walls in the way are cut away) and, when the file holds several
+   kitchens side by side, a choice of kitchen.
    Same colours and type as viewer.html: warm plaster, graphite ink, one signal orange. */
 @import url('https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600&family=Inter:wght@400;500&display=swap');
 :root{color-scheme:light;--bg:#ece7df;--ink:#1e1f21;--mute:#6c6a66;--line:#dcd5ca;--acc:#e2571e;--glass:rgba(250,248,244,.92)}
@@ -20,11 +22,16 @@ canvas{display:block;width:100%;height:100%;outline:none}
 button{font:500 14px/1 Inter,sans-serif;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:7px;padding:9px 13px;cursor:pointer;min-height:38px}
 button:hover{border-color:var(--ink)}
 button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-#doors{display:inline-flex;align-items:center;gap:8px}
-#doors .sw{width:30px;height:18px;border-radius:9px;background:var(--line);position:relative;transition:background .15s}
-#doors .sw::after{content:'';position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:transform .15s}
-#doors[aria-pressed=true] .sw{background:var(--acc)}
-#doors[aria-pressed=true] .sw::after{transform:translateX(12px)}
+.toggle{display:inline-flex;align-items:center;gap:8px}
+.toggle .sw{width:30px;height:18px;border-radius:9px;background:var(--line);position:relative;transition:background .15s;flex:none}
+.toggle .sw::after{content:'';position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:transform .15s}
+.toggle[aria-pressed=true] .sw{background:var(--acc)}
+.toggle[aria-pressed=true] .sw::after{transform:translateX(12px)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg[hidden]{display:none}
+.seg button{border:0;border-radius:0;border-left:1px solid var(--line)}
+.seg button:first-child{border-left:0}
+.seg button[aria-pressed=true]{background:var(--ink);color:#fff}
 .hint{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);padding:7px 12px;background:var(--glass);border:1px solid var(--line);
   border-radius:8px;font-size:13px;color:var(--mute);white-space:nowrap}
 #status{position:fixed;inset:0;display:grid;place-items:center;background:var(--bg);color:var(--mute);font-size:14px}
@@ -35,7 +42,9 @@ button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 <div id="stage"></div>
 <div class="card">
   <h1 id="title"></h1>
-  <button id="doors" aria-pressed="true" title="Show or hide the cabinet doors"><span class="sw" aria-hidden="true"></span>Doors</button>
+  <div class="seg" id="kitchens" role="group" aria-label="Kitchen" hidden></div>
+  <button id="doors" class="toggle" aria-pressed="true" title="Show or hide the cabinet doors"><span class="sw" aria-hidden="true"></span>Doors</button>
+  <button id="cutaway" class="toggle" aria-pressed="true" title="Hide the walls, and the cabinets on them, that stand between you and the room"><span class="sw" aria-hidden="true"></span>Invisibility</button>
   <button id="reset" title="Back to the saved perspective">Reset view</button>
 </div>
 <div class="hint">Drag to turn · right-drag to pan · scroll or pinch to zoom</div>
@@ -71,18 +80,50 @@ let dirty = true;
 const invalidate = shadows => { dirty = true; if (shadows) renderer.shadowMap.needsUpdate = true; };
 const resize = () => { renderer.setSize(stage.clientWidth, stage.clientHeight, false); camera.aspect = stage.clientWidth / Math.max(stage.clientHeight, 1); camera.updateProjectionMatrix(); invalidate(); };
 new ResizeObserver(resize).observe(stage);
-controls.addEventListener('change', () => { invalidate(); if (merged && updateCut()) applyVis(); });
-function updateCut() {   // returns true when the set of cut-away walls changed
-  const next = new Set(), v = new THREE.Vector3();
-  for (const w of walls) if (v.copy(camera.position).sub(w.p).dot(w.n) < -0.05) next.add(w.tag);
-  if (next.size === cut.size && [...next].every(t => cut.has(t))) return false;
-  cut = next; return true;
+controls.addEventListener('change', () => { invalidate(); if (K && updateCut()) applyVis(); });
+renderer.setAnimationLoop(() => { controls.update(); if (dirty) { dirty = false; renderer.render(scene, camera); } });
+
+let model, persp, look, lights, room = null, doorsOn = true, cutOn = true;
+// kitchens: a file can hold several designs side by side; each is drawn and framed on its own.
+// K: the one on screen {merged, walls, roomBox}
+let kitchens = [], K = null, cut = new Set();
+const box = new THREE.Box3();
+const isWallDef = o => /^wall(#\d+)?$/i.test(o.userData.definition || '');
+function solidBox(o) {   // world box of an object's faces (edge lines left out)
+  const b = new THREE.Box3();
+  o.traverse(k => { if (k.isMesh && k.userData.kind !== 'edges') b.expandByObject(k); });
+  return b;
 }
-function findWalls(roomBox) {
+
+// Group the top-level objects into kitchens: objects whose floor plans touch (within GAP) belong
+// together. Kitchens drawn side by side in one file are metres apart.
+function splitKitchens(top) {
+  const GAP = 0.4, items = top.map(o => ({o, b: solidBox(o)})).filter(t => !t.b.isEmpty());
+  const parent = items.map((_, i) => i), find = i => parent[i] === i ? i : (parent[i] = find(parent[i]));
+  const near = (a, b) => a.min.x - GAP <= b.max.x && b.min.x - GAP <= a.max.x && a.min.z - GAP <= b.max.z && b.min.z - GAP <= a.max.z;
+  for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++)
+    if (near(items[i].b, items[j].b)) parent[find(i)] = find(j);
+  const groups = new Map();
+  items.forEach((t, i) => { const r = find(i); (groups.get(r) || groups.set(r, []).get(r)).push(t); });
+  let list = [...groups.values()];
+  const big = list.filter(g => g.length >= 5);
+  if (big.length < 2) return [items.map(t => t.o)];
+  // stray small groups join the nearest kitchen
+  const centre = g => g.reduce((b, t) => b.union(t.b), new THREE.Box3()).getCenter(new THREE.Vector3());
+  for (const g of list.filter(g => g.length < 5)) {
+    const c = centre(g); big.sort((a, b) => centre(a).distanceTo(c) - centre(b).distanceTo(c))[0].push(...g);
+  }
+  return big.map(g => ({g, c: centre(g)})).sort((a, b) => a.c.x - b.c.x || a.c.z - b.c.z).map(t => t.g.map(i => i.o));
+}
+
+// Cutaway ("invisibility"): Cabinet Sense gives each cabinet the tag of the wall it stands against
+// (wall#1 Public ...). When the camera is behind a wall, that wall's tag is hidden, so the wall and
+// the cabinets on it stop blocking the view of the rest of the room.
+function findWalls(group, roomBox) {
   const c = roomBox.getCenter(new THREE.Vector3()), out = [];
-  model.traverse(o => {
-    if (!/^wall(#\d+)?$/i.test(o.userData.definition || '') || !o.userData.layer) return;
-    const b = new THREE.Box3().expandByObject(o), s = b.getSize(new THREE.Vector3()), m = b.getCenter(new THREE.Vector3());
+  group.traverse(o => {
+    if (!isWallDef(o) || !o.userData.layer) return;
+    const b = solidBox(o), s = b.getSize(new THREE.Vector3()), m = b.getCenter(new THREE.Vector3());
     const n = s.x < s.z ? new THREE.Vector3(Math.sign(c.x - m.x) || 1, 0, 0) : new THREE.Vector3(0, 0, Math.sign(c.z - m.z) || 1);
     const half = (s.x < s.z ? s.x : s.z) / 2;
     out.push({tag: o.userData.layer, n, p: m.addScaledVector(n, half)});   // p: a point on the wall's inner face
@@ -90,13 +131,12 @@ function findWalls(roomBox) {
   // cabinet runs on a tag of their own with no wall (e.g. a tall unit on the open side): cut them
   // away like a wall on the nearest side of the room, at their inner face
   const runs = new Map(), walled = new Set(out.map(w => w.tag));
-  const top = model.children.length === 1 ? model.children[0].children : model.children;   // the file's root node holds the cabinets
-  for (const o of top) {
+  for (const o of group.children) {
     const t = o.userData.layer;
     if (!t || walled.has(t) || t.startsWith('_cs')) continue;
     let cab = false; o.traverse(k => { if ((k.userData.layer || '').startsWith('_cs')) cab = true; });
     if (!cab) continue;
-    (runs.get(t) || runs.set(t, new THREE.Box3()).get(t)).expandByObject(o);
+    (runs.get(t) || runs.set(t, new THREE.Box3()).get(t)).union(solidBox(o));
   }
   for (const [tag, b] of runs) {
     const m = b.getCenter(new THREE.Vector3());
@@ -107,66 +147,80 @@ function findWalls(roomBox) {
   }
   return out;
 }
-renderer.setAnimationLoop(() => { controls.update(); if (dirty) { dirty = false; renderer.render(scene, camera); } });
+function updateCut() {   // returns true when the set of cut-away tags changed
+  const next = new Set(), v = new THREE.Vector3();
+  if (cutOn) for (const w of K.walls) if (v.copy(camera.position).sub(w.p).dot(w.n) < -0.05) next.add(w.tag);
+  if (next.size === cut.size && [...next].every(t => cut.has(t))) return false;
+  cut = next; return true;
+}
 
-let model, merged, persp, doorsOn = true;
-// Cutaway: Cabinet Sense gives each cabinet the tag of the wall it stands against (wall#1 Public ...).
-// When the camera is behind a wall, that wall's tag is hidden, so the wall and the cabinets on it
-// stop blocking the view of the rest of the room.
-let walls = [], cut = new Set();
-const box = new THREE.Box3();
 function hiddenTags() {
   const h = new Set(persp ? persp.hidden : (model.userData.layers || []).filter(l => l.hidden).map(l => l.name));
   DOOR_TAGS.forEach(t => doorsOn ? h.delete(t) : h.add(t));
-  cut.forEach(t => h.add(t));
   return h;
 }
 function applyVis() {
-  const h = hiddenTags();
-  for (const m of merged.children) m.visible = m.userData.kind !== 'edges' && !m.userData.tags.some(t => h.has(t));
+  const h = hiddenTags(); cut.forEach(t => h.add(t));
+  for (const m of K.merged.children) m.visible = m.userData.kind !== 'edges' && !m.userData.tags.some(t => h.has(t));
   invalidate(true);
 }
-function frame() {   // the saved camera's direction, framed on what is visible (saved positions go stale when a design moves)
+function frame() {   // the saved camera's direction, framed on the kitchen (saved positions go stale when a design moves)
   box.makeEmpty();
-  const h = hiddenTags(); cut.forEach(t => h.delete(t));   // frame the whole design, cut-away walls included
-  for (const m of merged.children) if (m.userData.kind !== 'edges' && !m.userData.tags.some(t => h.has(t))) { m.geometry.computeBoundingBox(); box.union(m.geometry.boundingBox.clone().applyMatrix4(m.matrixWorld)); }
+  const h = hiddenTags();   // frame the whole kitchen, cut-away walls included
+  for (const m of K.merged.children) if (m.userData.kind !== 'edges' && !m.userData.tags.some(t => h.has(t))) box.union(m.geometry.boundingBox.clone().applyMatrix4(m.matrixWorld));
   const dir = persp?.eye && persp?.target ? new THREE.Vector3().fromArray(persp.eye).sub(new THREE.Vector3().fromArray(persp.target)) : new THREE.Vector3(1, 0.8, 1.2);
   const c = box.getCenter(new THREE.Vector3()), r = box.getSize(new THREE.Vector3()).length() / 2;
   const d = r / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 0.85;
   camera.position.copy(c).addScaledVector(dir.normalize(), d);
   camera.near = d / 500; camera.far = d * 20; camera.updateProjectionMatrix();
-  controls.target.copy(c); controls.update(); invalidate();
+  controls.target.copy(c); controls.update();
+  if (updateCut()) applyVis();
+  invalidate();
+}
+function showKitchen(i) {
+  if (K) scene.remove(K.merged);
+  K = kitchens[i]; scene.add(K.merged);
+  if (room) { scene.remove(room.group); LOOK.dispose(room.group); }
+  room = LOOK.addRoom(THREE, renderer, scene, K.roomBox, look);   // floor and lamps; no ceiling, this is an outside view
+  room.ceiling.visible = false;
+  LOOK.fitLights(THREE, lights, K.roomBox);
+  for (const b of $('kitchens').children) b.setAttribute('aria-pressed', +b.dataset.k === i);
+  cut = new Set(); applyVis(); frame();
 }
 
 async function open(buf) {
   prog('Building the model');
   const gltf = await new GLTFLoader().parseAsync(buf, '');
   model = gltf.scene;
-  const info = model.userData || {}, look = LOOK.resolveLook(info.look);
+  const info = model.userData || {};
+  look = LOOK.resolveLook(info.look);
   if (coarse) look.downlights = {...look.downlights, maxLights: Math.min(4, look.downlights.maxLights)};
   LOOK.setupRenderer(THREE, renderer, look);
   renderer.shadowMap.autoUpdate = false;
   if (coarse) renderer.shadowMap.type = THREE.PCFShadowMap;
-  const lights = LOOK.setupScene(THREE, renderer, scene, look, {RoomEnvironment, maxShadowMapSize: coarse ? 2048 : 4096});
+  lights = LOOK.setupScene(THREE, renderer, scene, look, {RoomEnvironment, maxShadowMapSize: coarse ? 2048 : 4096});
   LOOK.prepareModel(THREE, model, renderer, look, {fastGlass: true, maxAnisotropy: coarse ? 4 : 16});
   persp = (info.scenes || []).find(s => /perspective/i.test(s.name)) || null;
   if (persp?.fov) camera.fov = persp.fov;
-  merged = LOOK.mergeModel(THREE, model); scene.add(merged);
-  applyVis();
-  // floor under the design (no ceiling: this is an outside view)
-  const roomBox = new THREE.Box3();
   model.updateMatrixWorld(true);
-  model.traverse(o => {
-    if (!o.isMesh || o.userData.kind === 'edges') return;
-    for (let p = o; p && p !== model; p = p.parent) if (/^wall(#\d+)?$/i.test(p.userData.definition || '')) { roomBox.expandByObject(o); break; }
-  });
-  frame();
-  if (roomBox.isEmpty()) roomBox.copy(box);
-  roomBox.min.y = Math.min(roomBox.min.y, box.min.y); roomBox.max.y = Math.max(roomBox.max.y, box.max.y);
-  walls = findWalls(roomBox); updateCut(); applyVis();
-  const room = LOOK.addRoom(THREE, renderer, scene, roomBox, look);
-  room.ceiling.visible = false;
-  LOOK.fitLights(THREE, lights, roomBox);
+  const root = model.children.length === 1 ? model.children[0] : model;   // the file's root node holds the cabinets
+  prog('Optimising the geometry');
+  for (const objs of splitKitchens([...root.children])) {
+    const group = new THREE.Group(); root.add(group);
+    for (const o of objs) group.add(o);   // same parent transform, so nothing moves
+    group.updateMatrixWorld(true);
+    const roomBox = new THREE.Box3();
+    group.traverse(o => { if (isWallDef(o)) roomBox.union(solidBox(o)); });
+    const all = solidBox(group);
+    if (roomBox.isEmpty()) roomBox.copy(all);
+    roomBox.min.y = Math.min(roomBox.min.y, all.min.y); roomBox.max.y = Math.max(roomBox.max.y, all.max.y);
+    kitchens.push({merged: LOOK.mergeModel(THREE, group), walls: findWalls(group, roomBox), roomBox});
+  }
+  if (kitchens.length > 1) {
+    $('kitchens').innerHTML = kitchens.map((_, i) => `<button data-k="${i}" aria-pressed="false">Kitchen ${i + 1}</button>`).join('');
+    $('kitchens').hidden = false;
+  }
+  showKitchen(0);
   prog('Preparing the materials');
   try { await renderer.compileAsync(scene, camera); } catch {}
   invalidate(true);
@@ -174,9 +228,11 @@ async function open(buf) {
   window.ready = true;
 }
 
+$('kitchens').onclick = e => { const b = e.target.closest('button'); if (b) showKitchen(+b.dataset.k); };
 $('doors').onclick = e => { doorsOn = !doorsOn; e.currentTarget.setAttribute('aria-pressed', doorsOn); applyVis(); };
+$('cutaway').onclick = e => { cutOn = !cutOn; e.currentTarget.setAttribute('aria-pressed', cutOn); updateCut(); applyVis(); };
 $('reset').onclick = frame;
-window.cutaway = () => ({walls: walls.map(w => ({tag: w.tag, n: w.n.toArray(), p: w.p.toArray().map(v => +v.toFixed(2))})), cut: [...cut], camera: camera.position.toArray().map(v => +v.toFixed(2))});   // for checking
+window.cutaway = () => ({kitchens: kitchens.length, walls: K.walls.map(w => ({tag: w.tag, n: w.n.toArray(), p: w.p.toArray().map(v => +v.toFixed(2))})), cut: [...cut], camera: camera.position.toArray().map(v => +v.toFixed(2))});   // for checking
 $('title').textContent = document.title;
 
 try {

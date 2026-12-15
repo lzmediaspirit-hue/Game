@@ -6,7 +6,8 @@
   "materials": [
     {"match": "^csWallBack$", "color": "#efebe4", "opacity": 1, "roughness": 0.9,
      "note": "Cabinet Sense paints the outside of walls translucent blue as a drafting aid; show it as plaster"},
-    {"match": "^csWall", "roughness": 0.9},
+    {"match": "^csWall", "color": "#efece7", "roughness": 0.9,
+     "note": "the inner face too: Cabinet Sense paints it a peach drafting colour (csWallFront)"},
     {"match": "glass|זכוכית|mirror|מראה", "roughness": 0.05, "metalness": 0,
      "transmission": 0.9, "ior": 1.5, "thickness": 0.006},
     {"match": "steel|metal|chrome|nickel|inox|alumin|נירוסטה|מתכת|ידית|handle", "roughness": 0.28, "metalness": 1},
@@ -15,20 +16,22 @@
     {"match": "gloss|lacquer|לכה|מבריק", "roughness": 0.12, "metalness": 0, "clearcoat": 0.6, "clearcoatRoughness": 0.08},
     {"match": "white|לבן|טאפ|taupe|matt|מט|paint|צבע", "roughness": 0.42, "metalness": 0,
      "clearcoat": 0.12, "clearcoatRoughness": 0.3},
+    {"match": "formica|laminate|hpl|פורמייקה|למינציה", "roughness": 0.5, "metalness": 0,
+     "clearcoat": 0.06, "clearcoatRoughness": 0.45},
     {"match": "oak|walnut|wood|veneer|עץ|אלון|אגוז|פורניר|^\\d{4}", "roughness": 0.55, "metalness": 0,
      "clearcoat": 0.08, "clearcoatRoughness": 0.4},
     {"match": ".*", "roughness": 0.6, "metalness": 0}
   ],
 
   "scene": {
-    "toneMapping": "ACES",
-    "exposure": 1.0,
+    "toneMapping": "Neutral",
+    "exposure": 0.85,
     "environment": "room",
     "environmentIntensity": 0.6,
-    "background": "#e9e4dc",
-    "hemi": {"sky": "#fffaf2", "ground": "#8c7f6c", "intensity": 0.55},
-    "sun": {"color": "#fff2e0", "intensity": 2.6, "shadowMapSize": 4096, "shadowRadius": 3},
-    "downlights": {"color": "#ffe6c8", "intensity": 2.2, "spacing": 1.4, "maxLights": 9},
+    "background": "#e9e6e1",
+    "hemi": {"sky": "#fffdf9", "ground": "#8a867f", "intensity": 0.55},
+    "sun": {"color": "#fff8f0", "intensity": 2.6, "shadowMapSize": 4096, "shadowRadius": 3},
+    "downlights": {"color": "#fff6ee", "intensity": 2.2, "spacing": 1.4, "maxLights": 9},
     "hideTags": ["_csSwing"]
   }
 }

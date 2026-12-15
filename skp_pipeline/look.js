@@ -22,12 +22,12 @@
 // it has no imports of its own.
 
 export const DEFAULT_LOOK = {
-  toneMapping: 'ACES', exposure: 1.0,
+  toneMapping: 'Neutral', exposure: 0.85,
   environment: 'room', environmentIntensity: 0.6,
   background: '#e9e4dc',
-  hemi: {sky: '#fffaf2', ground: '#8c7f6c', intensity: 0.55},
-  sun: {color: '#fff2e0', intensity: 2.6, shadowMapSize: 4096, shadowRadius: 3},
-  downlights: {color: '#ffe6c8', intensity: 2.2, spacing: 1.4, maxLights: 9},
+  hemi: {sky: '#fffdf9', ground: '#8a867f', intensity: 0.55},
+  sun: {color: '#fff8f0', intensity: 2.6, shadowMapSize: 4096, shadowRadius: 3},
+  downlights: {color: '#fff6ee', intensity: 2.2, spacing: 1.4, maxLights: 9},
   hideTags: ['_csSwing'],
 };
 
@@ -226,9 +226,9 @@ export function plankTexture(THREE, renderer) {
     for (let r = 0; r < rows; r++) {
       for (let x = -rnd() * 600; x < 1024;) {
         const len = 460 + rnd() * 380, t = (rnd() - 0.5) * 22;
-        g.fillStyle = `rgb(${178 + t},${138 + t * 0.9},${98 + t * 0.7})`; g.fillRect(x, r * h, len, h);
+        g.fillStyle = `rgb(${200 + t},${174 + t * 0.9},${140 + t * 0.7})`; g.fillRect(x, r * h, len, h);   // light natural oak
         for (let k = 0; k < 26; k++) {  // grain
-          const y = r * h + rnd() * h; g.strokeStyle = `rgba(95,60,30,${0.06 + rnd() * 0.1})`; g.lineWidth = 0.6 + rnd() * 1.4;
+          const y = r * h + rnd() * h; g.strokeStyle = `rgba(110,80,50,${0.06 + rnd() * 0.1})`; g.lineWidth = 0.6 + rnd() * 1.4;
           g.beginPath(); g.moveTo(x, y); g.bezierCurveTo(x + len * 0.3, y + (rnd() - 0.5) * 8, x + len * 0.7, y + (rnd() - 0.5) * 8, x + len, y + (rnd() - 0.5) * 6); g.stroke();
         }
         g.fillStyle = 'rgba(60,40,20,.55)'; g.fillRect(x, r * h, 2, h);

@@ -14,7 +14,7 @@ This pipeline converts a SketchUp 2021+ `.skp` file into a standard binary glTF 
 pip install -r requirements.txt
 python3 skp2glb.py model.skp                       # writes model.glb
 python3 skp2glb.py model.skp --html model.html     # plus a single-file viewer page
-python3 skp2glb.py model.skp --html persp.html --page perspective   # only the saved Perspective view, with a doors switch; walls (and their cabinets) between you and the room are cut away
+python3 skp2glb.py model.skp --html persp.html --page perspective   # only the saved Perspective view: doors and invisibility switches, and a choice of kitchen when the file holds several side by side
 ```
 
 - Open `model.html` in any browser. It holds the model, so it can be emailed or shared as one file.

@@ -37,20 +37,43 @@ def _matrix(inst):
     return np.array(inst.matrix, float).reshape(4, 4).T
 
 
+def _box_points(m, e, boxes):
+    """Corner points of everything in an entity list: its own geometry plus each
+    child's box (the box SketchUp stored, or one worked out from the child's geometry)."""
+    pts = [p for f in e.faces for loop in f.loops for p in loop]
+    pts += [p for ed in e.edges for p in (ed.a, ed.b)]
+    for i in e.instances:
+        cb = _def_box(m, i.definition, boxes)
+        if cb is None:
+            continue
+        c = np.array(list(itertools.product(*zip(cb[:3], cb[3:]))))
+        pts += list((np.c_[c, np.ones(8)] @ _matrix(i).T)[:, :3])
+    return pts
+
+
+def _def_box(m, did, boxes):
+    if did in boxes:
+        return boxes[did]
+    d = m.definitions.get(did)
+    boxes[did] = None   # guards against a cycle
+    if d is None:
+        return None
+    if d.bbox is not None:
+        boxes[did] = d.bbox
+    else:   # some components (e.g. Cabinet Sense quadrant parts) have no stored box
+        pts = _box_points(m, d.entities, boxes)
+        if pts:
+            a = np.asarray(pts, float)
+            boxes[did] = tuple(a.min(0)) + tuple(a.max(0))
+    return boxes[did]
+
+
 def check_bboxes(m):
-    bad = []
+    bad, boxes = [], {}
     for d in m.definitions.values():
         if d.bbox is None:
             continue
-        e = d.entities
-        pts = [p for f in e.faces for loop in f.loops for p in loop]
-        pts += [p for ed in e.edges for p in (ed.a, ed.b)]
-        for i in e.instances:
-            cb = m.definitions[i.definition].bbox
-            if cb is None:
-                continue
-            c = np.array(list(itertools.product(*zip(cb[:3], cb[3:]))))
-            pts += list((np.c_[c, np.ones(8)] @ _matrix(i).T)[:, :3])
+        pts = _box_points(m, d.entities, boxes)
         if not pts:
             continue
         a = np.asarray(pts, float)
