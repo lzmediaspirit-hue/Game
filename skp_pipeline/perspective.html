@@ -34,7 +34,8 @@ button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .seg button[aria-pressed=true]{background:var(--ink);color:#fff}
 .hint{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);padding:7px 12px;background:var(--glass);border:1px solid var(--line);
   border-radius:8px;font-size:13px;color:var(--mute);white-space:nowrap}
-#status{position:fixed;inset:0;display:grid;place-items:center;background:var(--bg);color:var(--mute);font-size:14px}
+#status{position:fixed;inset:0;display:grid;place-items:center;background:var(--bg);color:var(--mute);font-size:14px;text-align:center;padding:24px}
+#status p{max-width:440px;margin:14px auto 0;font-size:13px;line-height:1.5}
 #stick{position:fixed;left:24px;bottom:24px;width:128px;height:128px;border-radius:50%;background:var(--glass);border:1px solid var(--line);
   display:none;touch-action:none;backdrop-filter:blur(8px)}
 #stick i{position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px;border-radius:50%;background:var(--ink);opacity:.35}
@@ -76,10 +77,16 @@ button{touch-action:manipulation}
 <div class="hint" id="hint" data-t="hintOrbit">Drag to turn · right-drag to pan · scroll or pinch to zoom</div>
 <div id="stick" aria-hidden="true"><i></i></div>
 <div id="turn" role="status" data-t="turn">Turn your phone sideways</div>
-<div id="status"><span id="prog" data-t="loading">Loading</span></div>
+<div id="status"><div><span id="prog" data-t="loading">Loading · טוען</span>
+  <p id="nojs" dir="rtl" lang="he">אם ההודעה הזאת נשארת, התצוגה הזאת לא מריצה דפי תלת־ממד (למשל תצוגה מקדימה ב־Files, WhatsApp או Mail). פתחו את הקובץ בדפדפן: Chrome או Edge במחשב, או באפליקציה עם דפדפן כמו Documents באייפון.</p>
+  <p id="nojsEn" dir="ltr" lang="en">If this message stays, this viewer cannot run 3D pages (a preview in Files, WhatsApp or Mail, for example). Open the file in a browser: Chrome or Edge on a computer, or an app with a browser such as Documents on an iPhone.</p></div></div>
+<script>
+addEventListener('error', e => { const p = document.getElementById('prog'); if (p && !window.ready) p.textContent = 'Error: ' + (e.message || e.error); });
+addEventListener('unhandledrejection', e => { const p = document.getElementById('prog'); if (p && !window.ready) p.textContent = 'Error: ' + (e.reason?.message || e.reason); });
+</script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 <script type="module">
-{
+(async () => {   // not top-level await: older iPhones (iOS 14) run this too
 const EMBEDDED = /*GLB_BASE64*/"";
 const $ = id => document.getElementById(id);
 // Words on the page, in the page's language (<html lang>: skp2glb.py --lang he for Hebrew)
@@ -106,6 +113,8 @@ for (const e of document.querySelectorAll('[data-t]')) e.textContent = T[e.datas
 for (const e of document.querySelectorAll('[data-tt]')) e.title = T[e.dataset.tt];
 for (const e of document.querySelectorAll('[data-tl]')) e.setAttribute('aria-label', T[e.dataset.tl]);
 const prog = t => { $('prog').textContent = t; };
+$('nojs').hidden = $('nojsEn').hidden = true;   // the code runs: the note for previews that do not run it is not needed
+setTimeout(() => { if (!window.ready) $('nojs').hidden = $('nojsEn').hidden = false; }, 60000);   // still loading after a minute: the same advice
 let THREE, GLTFLoader, OrbitControls, RoomEnvironment, EffectComposer, RenderPass, GTAOPass, OutputPass, LOOK;
 try {
   // the single-file page carries three.js itself (window.VENDOR, vendor/three-bundle.min.js), so it opens
@@ -165,6 +174,8 @@ function setDpr(d) {
   renderer.setPixelRatio(d); renderer.setSize(stage.clientWidth, stage.clientHeight, false);
 }
 function setupAO() {
+  const x = renderer.extensions;   // ambient occlusion draws into half-float pictures; some phones cannot
+  if (!x.has('EXT_color_buffer_float') && !x.has('EXT_color_buffer_half_float')) return;
   try {
     const w = stage.clientWidth, h = stage.clientHeight;
     composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(w, h, {type: THREE.HalfFloatType, samples: 4}));
@@ -516,7 +527,7 @@ try {
   else { const res = await fetch('model.glb'); if (!res.ok) throw new Error(T.noModel + ' (' + res.status + ')'); buf = await res.arrayBuffer(); }
   await open(buf);
 } catch (e) { prog(e.message); console.error(e); }
-}
+})();
 </script>
 </body>
 </html>
